@@ -1012,3 +1012,6 @@ tr.audit-flag td { background: #fdf1ef; } tr.audit-flag td:nth-child(3) { color:
 .section-tabs button { flex: none; background: none; border: 0; font: inherit; font-size: .88rem; font-weight: 600; color: var(--muted); padding: 8px 14px; border-radius: 10px; cursor: pointer; white-space: nowrap; }
 .section-tabs button:hover { background: #f4efe4; color: var(--ink); }
 .section-tabs button.on { background: var(--navy); color: #fff; }
+.mark-absent.closed { border-left: 4px solid #b3421f; }
+.mark-absent .filters label { display: flex; flex-direction: column; font-size: .8rem; gap: 2px; }
+.mark-absent .filters label.check-inline { flex-direction: row; align-items: center; max-width: 360px; }

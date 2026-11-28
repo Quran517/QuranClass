@@ -4,6 +4,7 @@ import { useQuery, fetchMyClasses } from './data.js';
 import { today, formatDate, whatsappLink, STATUS_LABELS, classTag, lastClassDay, isClassDay, classDaysLabel } from './util.js';
 import { getSettings, useSettings } from './settings.js';
 import QrScanner from './QrScanner.jsx';
+import MarkAbsent from './MarkAbsent.jsx';
 import { QR_PREFIX } from './StudentQR.jsx';
 import { unlockSound, scanSound, scanVibrate } from './sound.js';
 import { useHardwareScanner, normalizeScan, useKeyLog } from './scanner.js';
@@ -243,6 +244,7 @@ export default function Attendance({ profile }) {
         </div>
       </section>
 
+      {auto && <MarkAbsent key={date} profile={profile} classes={classes.data || []} date={date} onDone={load} />}
       {auto ? (
         <section className="card">
           <h2>{formatDate(date)} — scanned by class</h2>

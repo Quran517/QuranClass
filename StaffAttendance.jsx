@@ -39,7 +39,6 @@ export default function StaffAttendance() {
     if (e) setErr(/staff_attendance/.test(e.message) ? 'Staff attendance is not installed yet. Run update-11.sql in Supabase → SQL Editor.' : e.message);
     const byId = Object.fromEntries((at || []).map((r) => [r.profile_id, r]));
     setAllStaff(st || []);
-    setAllStaff(st || []);
     setStaff((st || []).filter((p) => p.active !== false || byId[p.id])); // deactivated staff leave the list (unless already marked that day)
     setRows(byId);
     setMarks(Object.fromEntries(Object.entries(byId).map(([k, r]) => [k, r.status])));
@@ -145,7 +144,15 @@ export default function StaffAttendance() {
       </section>
 
       <section className="card">
-        <h2>{formatDate(date)}</h2>
+        <div className="row-between">
+          <h2>{formatDate(date)}</h2>
+          {!loading && staff.some((p) => !marks[p.id]) && (
+            <div className="actions">
+              <button className="btn small ghost" onClick={() => setMarks({ ...Object.fromEntries(staff.filter((p) => !marks[p.id]).map((p) => [p.id, 'present'])), ...marks })}>Mark rest present</button>
+              <button className="btn small ghost" onClick={() => setMarks({ ...Object.fromEntries(staff.filter((p) => !marks[p.id]).map((p) => [p.id, 'absent'])), ...marks })}>Mark rest absent ({staff.filter((p) => !marks[p.id]).length})</button>
+            </div>
+          )}
+        </div>
         {err && <p className="error">{err}</p>}
         {msg && <p className="success">{msg}</p>}
         {loading ? <div className="spinner" /> : (
