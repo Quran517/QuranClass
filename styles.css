@@ -1040,3 +1040,8 @@ tr.audit-flag td { background: #fdf1ef; } tr.audit-flag td:nth-child(3) { color:
 .ap-day small { font-size: .66rem; color: var(--muted); }
 .s-p { background: #23a05a; } .s-l { background: #e2a12a; } .s-e { background: #6d8bd6; } .s-a { background: #d03b3b; }
 .lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 4px 0 10px; vertical-align: -1px; }
+.att-filter { border-left: 4px solid var(--orange, #e07414); }
+.att-filter .filters label { display: flex; flex-direction: column; font-size: .76rem; color: var(--muted); gap: 2px; }
+.att-filter .filters input[type=number] { width: 92px; }
+.quick-flt { align-items: center; margin: 6px 0; }
+.quick-flt .type-chip { cursor: pointer; font: inherit; font-size: .82rem; }

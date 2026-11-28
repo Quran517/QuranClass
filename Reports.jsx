@@ -35,6 +35,10 @@ function ClassReports({ profile }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
+  // filter & sort students by their attendance numbers (used on screen, in PDFs and Excel)
+  const NOF = { present: '', late: '', absent: '', excused: '', sessions: '', pctOp: 'any', pct: '', pct2: '', sort: 'class' };
+  const [flt, setFlt] = useState(NOF);
+  const setF = (k, v) => setFlt((f) => ({ ...f, [k]: v }));
 
   const classIds = useMemo(
     () => (classId === 'all'
@@ -74,7 +78,7 @@ function ClassReports({ profile }) {
 
   useEffect(() => { if (classes.data) run(); }, [classes.data, classIds.join(','), from, to]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const summary = useMemo(() => {
+  const allSummary = useMemo(() => {
     if (!data) return [];
     const by = {};
     for (const s of data.students) by[s.id] = { ...s, present: 0, late: 0, absent: 0, excused: 0, total: 0 };
@@ -85,6 +89,37 @@ function ClassReports({ profile }) {
     }
     return Object.values(by).sort((x, y) => className(x.class_id).localeCompare(className(y.class_id)) || x.full_name.localeCompare(y.full_name));
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const summary = useMemo(() => {
+    const n = (v) => (v === '' || v === null ? null : Number(v));
+    const rate = (x) => pct(x.present + x.late, x.total);
+    const ok = (x) => {
+      for (const [k, f] of [['present', 'present'], ['late', 'late'], ['absent', 'absent'], ['excused', 'excused'], ['sessions', 'total']]) {
+        const v = n(flt[k]); if (v !== null && x[f] < v) return false;
+      }
+      const p = n(flt.pct), p2 = n(flt.pct2), r = rate(x);
+      if (flt.pctOp === 'below' && p !== null && !(x.total && r < p)) return false;
+      if (flt.pctOp === 'atleast' && p !== null && !(r >= p)) return false;
+      if (flt.pctOp === 'between' && p !== null && p2 !== null && !(r >= Math.min(p, p2) && r <= Math.max(p, p2))) return false;
+      if (flt.pctOp === 'full' && !(x.total && r === 100)) return false;
+      if (flt.pctOp === 'zero' && !(x.total && r === 0)) return false;
+      if (flt.pctOp === 'none' && x.total) return false;
+      return true;
+    };
+    const list = allSummary.filter(ok);
+    const by = {
+      class: null,
+      name: (a, b) => a.full_name.localeCompare(b.full_name),
+      pctLow: (a, b) => rate(a) - rate(b) || b.absent - a.absent,
+      pctHigh: (a, b) => rate(b) - rate(a) || b.present - a.present,
+      absent: (a, b) => b.absent - a.absent || rate(a) - rate(b),
+      present: (a, b) => b.present - a.present,
+      late: (a, b) => b.late - a.late,
+      excused: (a, b) => b.excused - a.excused,
+    }[flt.sort];
+    return by ? [...list].sort((a, b) => by(a, b) || a.full_name.localeCompare(b.full_name)) : list;
+  }, [allSummary, flt]);
+  const filtering = JSON.stringify(flt) !== JSON.stringify(NOF);
 
   const daily = useMemo(() => {
     if (!data) return [];
@@ -224,7 +259,13 @@ function ClassReports({ profile }) {
   // Each student's barcode (same as on the ID card) after Attendance % — scan it to mark attendance.
   const qrOf = (ids) => (withQr ? summary.filter((x) => !ids || ids.includes(x.class_id)).map((x) => x.student_code || '') : undefined);
   const classesOf = (ids) => classRows.filter((r) => ids.some((id) => className(id) === r.Class));
-  const subtitleFor = () => [`Period: ${period}`, principal && `Principal: ${principal.full_name}`].filter(Boolean).join('   ·   ');
+  const filterText = () => {
+    if (!filtering) return '';
+    const p = { below: `Att. below ${flt.pct}%`, atleast: `Att. ${flt.pct}% or more`, between: `Att. ${flt.pct}–${flt.pct2}%`, full: 'Att. 100%', zero: 'Att. 0%', none: 'No sessions marked' }[flt.pctOp];
+    const parts = [p, ...[['present', 'Present'], ['late', 'Late'], ['absent', 'Absent'], ['excused', 'Excused'], ['sessions', 'Sessions']].filter(([k]) => flt[k] !== '').map(([k, l]) => `${l} ${flt[k]}+`)].filter(Boolean);
+    return parts.length ? `Filter: ${parts.join(', ')}` : '';
+  };
+  const subtitleFor = () => [`Period: ${period}`, principal && `Principal: ${principal.full_name}`, filterText()].filter(Boolean).join('   ·   ');
 
   // PDF = heading + "Classes, groups & teachers" + "Student summary" (nothing else)
   function pdf() {
@@ -303,7 +344,7 @@ function ClassReports({ profile }) {
     const dl = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     const rows = summary.filter((x) => ids.includes(x.class_id))
       .map((x) => ({ x, t: tName(x.class_id), c: className(x.class_id) }))
-      .sort((a, b) => (a.t || '~').localeCompare(b.t || '~') || a.c.localeCompare(b.c) || (a.x.full_name || '').localeCompare(b.x.full_name || ''))
+      .sort((a, b) => (flt.sort !== 'class' ? summary.indexOf(a.x) - summary.indexOf(b.x) : (a.t || '~').localeCompare(b.t || '~') || a.c.localeCompare(b.c) || (a.x.full_name || '').localeCompare(b.x.full_name || '')))
       .map(({ x, t, c }) => ({
         'Student ID': x.student_code || '', 'Adm No': x.admission_no || '', Name: x.full_name, Class: c, Teacher: t,
         ...Object.fromEntries(dates.map((d) => [dl(d), mark[x.id + '|' + d] || '–'])),
@@ -329,7 +370,7 @@ function ClassReports({ profile }) {
       // every chosen student in one table — sorted by teacher, class, then name
       const ids = chosen.flatMap((g) => g.classIds);
       const rows = summary.map((x, i) => [x, summaryRows[i]]).filter(([x]) => ids.includes(x.class_id))
-        .sort(([a, ra], [b, rb]) => (ra.Teacher || '~').localeCompare(rb.Teacher || '~') || (ra.Class || '').localeCompare(rb.Class || '') || (a.full_name || '').localeCompare(b.full_name || ''));
+        .sort(([a, ra], [b, rb]) => (flt.sort !== 'class' ? summary.indexOf(a) - summary.indexOf(b) : (ra.Teacher || '~').localeCompare(rb.Teacher || '~') || (ra.Class || '').localeCompare(rb.Class || '') || (a.full_name || '').localeCompare(b.full_name || '')));
       const picked = pickCols(rows.map(([, r]) => r));
       await downloadPdf(`student-list-${chosen.length === teacherGroups.length ? 'all' : chosen.length + '-teachers'}-${from}-to-${to}.pdf`, {
         title: `Student list — ${chosen.length === teacherGroups.length ? 'all students' : chosen.map((g) => g.name).join(', ')}`,
@@ -437,6 +478,36 @@ function ClassReports({ profile }) {
               );
             })}
           </div>
+          <details className="report-options att-filter" open={filtering}>
+            <summary><b>Filter students by attendance</b> <span className="small muted">— {filtering ? <b className="low">{summary.length} of {allSummary.length} students shown</b> : `all ${allSummary.length} students`}</span></summary>
+            <div className="filters">
+              <label>Att. %<select value={flt.pctOp} onChange={(e) => setF('pctOp', e.target.value)}>
+                <option value="any">Any</option><option value="below">Below …%</option><option value="atleast">… % or more</option><option value="between">Between … and …%</option>
+                <option value="full">100% only</option><option value="zero">0% (never came)</option><option value="none">No sessions marked</option>
+              </select></label>
+              {['below', 'atleast', 'between'].includes(flt.pctOp) && <label>{flt.pctOp === 'between' ? 'From %' : '%'}<input type="number" min="0" max="100" value={flt.pct} placeholder="75" onChange={(e) => setF('pct', e.target.value)} /></label>}
+              {flt.pctOp === 'between' && <label>To %<input type="number" min="0" max="100" value={flt.pct2} placeholder="99" onChange={(e) => setF('pct2', e.target.value)} /></label>}
+              {[['present', 'Present'], ['late', 'Late'], ['absent', 'Absent'], ['excused', 'Excused'], ['sessions', 'Sessions']].map(([k, l]) => (
+                <label key={k}>{l} at least<input type="number" min="0" value={flt[k]} placeholder="any" onChange={(e) => setF(k, e.target.value)} /></label>
+              ))}
+              <label>Sort by<select value={flt.sort} onChange={(e) => setF('sort', e.target.value)}>
+                <option value="class">Teacher, class, name</option><option value="name">Name A–Z</option>
+                <option value="pctLow">Att. % — lowest first</option><option value="pctHigh">Att. % — highest first</option>
+                <option value="absent">Most absent first</option><option value="present">Most present first</option><option value="late">Most late first</option><option value="excused">Most excused first</option>
+              </select></label>
+              {filtering && <button type="button" className="btn ghost small" onClick={() => setFlt(NOF)}>Clear filter</button>}
+            </div>
+            <div className="type-chips quick-flt">
+              <span className="small muted">Quick:</span>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, pctOp: 'below', pct: '75', sort: 'pctLow' })}>Below 75%</button>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, absent: '2', sort: 'absent' })}>Absent 2+ times</button>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, pctOp: 'full', sort: 'name' })}>100% attendance</button>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, pctOp: 'zero', sort: 'name' })}>Never came</button>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, late: '1', sort: 'late' })}>Came late</button>
+              <button type="button" className="type-chip" onClick={() => setFlt({ ...NOF, pctOp: 'none', sort: 'name' })}>Not marked at all</button>
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>The filter is used on screen and in every download (PDF, Excel, student list, attendance sheet).</p>
+          </details>
           <details className="report-options" open>
             <summary><b>What to include</b> <span className="small muted">— tick what you need, untick what you don't (Name is always included)</span></summary>
             <div className="type-chips">
