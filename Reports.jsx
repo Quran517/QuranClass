@@ -3,6 +3,7 @@ import { supabase } from './supabase.js';
 import { useQuery, fetchMyClasses } from './data.js';
 import { roleLabel, can } from './perms.js';
 import UsersReport from './UsersReport.jsx';
+import AttendancePattern from './AttendancePattern.jsx';
 import { today, formatDate, STATUS_LABELS, classDates, ageOf } from './util.js';
 import { getSettings } from './settings.js';
 import { downloadExcel, downloadPdf, saveBlob, makeZip } from './exports.js';
@@ -23,7 +24,7 @@ async function fetchAll(build) {
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 
-export default function Reports({ profile }) {
+function ClassReports({ profile }) {
   const classes = useQuery(() => fetchMyClasses(profile, 'reports'), [profile.id]);
   const [classId, setClassId] = useState('all');
   const [from, setFrom] = useState(() => classDates(getSettings().class_days, 8)[0] || today()); // last 8 class days
@@ -572,6 +573,23 @@ export default function Reports({ profile }) {
         <p className="small muted">P = present, L = late, A = absent, E = excused. Late counts as attended.</p>
       </section>
       {can(profile, 'users') && <UsersReport />}
+    </>
+  );
+}
+
+export default function Reports({ profile }) {
+  const [mode, setMode] = useState(() => { try { return localStorage.getItem('reports-mode') || 'class'; } catch { return 'class'; } });
+  const classes = useQuery(() => fetchMyClasses(profile, 'reports'), [profile.id]);
+  const pick = (m) => { setMode(m); try { localStorage.setItem('reports-mode', m); } catch { /* private window */ } };
+  return (
+    <>
+      <nav className="section-tabs" aria-label="Report type">
+        <button className={mode === 'class' ? 'on' : ''} onClick={() => pick('class')}>📊 Class reports &amp; downloads</button>
+        <button className={mode === 'pattern' ? 'on' : ''} onClick={() => pick('pattern')}>📈 Attendance pattern &amp; analysis</button>
+      </nav>
+      {mode === 'pattern'
+        ? (classes.loading ? <div className="spinner" /> : <AttendancePattern classes={classes.data || []} />)
+        : <ClassReports profile={profile} />}
     </>
   );
 }
