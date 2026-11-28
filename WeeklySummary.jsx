@@ -48,13 +48,14 @@ export default function WeeklySummary({ classes }) {
     return () => { live = false; };
   }, [from, to, classId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const res = useMemo(() => {
-    if (!raw) return null;
+  const [view, setView] = useState('sheet'); // sheet = like the Excel sheet (weeks across), detail = week by week table
+  const [split, setSplit] = useState('together'); // together | each class
+  const compute = (subset) => {
     const markOf = new Map(raw.marks.map((m) => [`${m.student_id}|${m.att_date}`, m.status]));
     const g = (s) => (s.gender === 'male' ? 'boys' : s.gender === 'female' ? 'girls' : 'other');
     const weeks = new Map();
     const add = (w, grp, k) => { weeks.get(w)[grp][k] += 1; weeks.get(w).total[k] += 1; };
-    for (const c of shown) {
+    for (const c of subset) {
       // a class day counts only when the class was held (somebody was marked) — holidays are skipped
       const held = [...new Set(raw.marks.filter((m) => m.class_id === c.id).map((m) => m.att_date))].sort();
       for (const d of held) {
@@ -74,9 +75,31 @@ export default function WeeklySummary({ classes }) {
       return { ...x, n: i + 1, label: `${short(x.w)} – ${short(iso(end))}`, dayList: [...x.days].sort() };
     });
     const sum = (k) => list.reduce((a, x) => ({ expected: a.expected + x[k].expected, present: a.present + x[k].present, absent: a.absent + x[k].absent, excused: a.excused + x[k].excused }), z());
-    const people = { boys: raw.students.filter((s) => s.gender === 'male').length, girls: raw.students.filter((s) => s.gender === 'female').length, other: raw.students.filter((s) => s.gender !== 'male' && s.gender !== 'female').length };
+    const mine = raw.students.filter((s) => subset.some((c) => c.id === s.class_id));
+    const people = { boys: mine.filter((s) => s.gender === 'male').length, girls: mine.filter((s) => s.gender === 'female').length, other: mine.filter((s) => s.gender !== 'male' && s.gender !== 'female').length };
     return { list, tot: { boys: sum('boys'), girls: sum('girls'), other: sum('other'), total: sum('total') }, people };
-  }, [raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const res = useMemo(() => (raw ? compute(shown) : null), [raw]); // eslint-disable-line react-hooks/exhaustive-deps
+  const blocks = useMemo(() => (!raw ? [] : split === 'each' ? shown.map((c) => ({ name: classTag(c), r: compute([c]) })).filter((b) => b.r.list.length) : [{ name: shown.length === classes.length ? 'All classes' : shown.map(classTag).join(', '), r: res }]), [raw, split, res]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the sheet: weeks across, Boys / Girls / Total / % down — same week columns for every block
+  const dm = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }).replace(' ', '-');
+  const sheetLines = (r) => {
+    const wk = (key) => r.list.find((x) => x.w === key);
+    const val = (key, g, k = 'present') => wk(key)?.[g][k] ?? '';
+    const lines = [['Boys', 'boys'], ['Girls', 'girls'], ...(res.tot.other.expected ? [['Not set', 'other']] : []), ['Total', 'total']]
+      .map(([label, g]) => ({ label, cells: res.list.map((w) => val(w.w, g)), tot: r.tot[g].present, g }));
+    lines.push({ label: '%', cells: res.list.map((w) => (wk(w.w) ? `${pct(wk(w.w).total.present, wk(w.w).total.expected)}%` : '')), tot: `${pct(r.tot.total.present, r.tot.total.expected)}%`, pctRow: true });
+    return lines;
+  };
+  const sheetRows = () => {
+    const out = [];
+    blocks.forEach((b, i) => {
+      if (i) out.push({});
+      out.push({ Class: b.name.toUpperCase(), ...Object.fromEntries(res.list.map((w) => [`Week ${w.n}`, dm(w.dayList[0])])), Total: '' });
+      for (const l of sheetLines(b.r)) out.push({ Class: l.label, ...Object.fromEntries(res.list.map((w, k) => [`Week ${w.n}`, l.cells[k]])), Total: l.tot });
+    });
+    return out;
+  };
 
   const showOther = res && res.tot.other.expected > 0;
   const rowOf = (x, label) => ({
@@ -112,8 +135,10 @@ export default function WeeklySummary({ classes }) {
           <div><h2>Weekly attendance summary</h2><p className="small muted">Attendance week by week for boys, girls and in total. Late counts as present; excused is not counted; a student not marked on a class day counts as absent.</p></div>
           {res && res.list.length > 0 && (
             <div className="actions">
-              <button className="btn ghost small" onClick={() => downloadExcel(`weekly-attendance-${from}-to-${to}.xlsx`, [{ name: 'Weekly summary', rows: rows() }], { title, subtitle: sub() })}>Excel</button>
-              <button className="btn small" onClick={() => downloadPdf(`weekly-attendance-${from}-to-${to}.pdf`, { title, subtitle: sub(), orientation: 'landscape', tables: [{ heading: `${res.list.length} weeks`, columns: Object.keys(rows()[0]), rows: rows().map((r) => Object.values(r)), compact: true }], signatures: ['Class teacher', 'Principal'] })}>⬇ PDF</button>
+              <button className="btn ghost small" onClick={() => downloadExcel(`weekly-attendance-${from}-to-${to}.xlsx`, [{ name: 'Weekly sheet', rows: sheetRows() }, { name: 'Week by week', rows: rows() }], { title, subtitle: sub() })}>Excel</button>
+              <button className="btn small" onClick={() => downloadPdf(`weekly-attendance-${from}-to-${to}.pdf`, { title, subtitle: sub(), orientation: 'landscape', tables: view === 'sheet'
+                ? blocks.map((b) => ({ heading: b.name, columns: ['', ...res.list.map((w) => `Week ${w.n} · ${dm(w.dayList[0])}`), 'Total'], rows: sheetLines(b.r).map((l) => [l.label, ...l.cells, l.tot]), compact: true }))
+                : [{ heading: `${res.list.length} weeks`, columns: Object.keys(rows()[0]), rows: rows().map((r) => Object.values(r)), compact: true }], signatures: ['Class teacher', 'Principal'] })}>⬇ PDF</button>
             </div>
           )}
         </div>
@@ -123,12 +148,42 @@ export default function WeeklySummary({ classes }) {
           </select>
           {kind === 'custom' && <><input type="date" value={f} max={today()} onChange={(e) => setF(e.target.value)} aria-label="From" /><input type="date" value={t} max={today()} onChange={(e) => setT(e.target.value)} aria-label="To" /></>}
           <select value={classId} onChange={(e) => setClassId(e.target.value)} aria-label="Class"><option value="all">All classes</option>{classes.map((c) => <option key={c.id} value={c.id}>{classTag(c)}</option>)}</select>
+          {classId === 'all' && classes.length > 1 && <select value={split} onChange={(e) => setSplit(e.target.value)} aria-label="Classes"><option value="together">All classes together</option><option value="each">Each class separately</option></select>}
+          <div className="segmented">
+            <button className={view === 'sheet' ? 'active' : ''} onClick={() => setView('sheet')}>Simple sheet</button>
+            <button className={view === 'detail' ? 'active' : ''} onClick={() => setView('detail')}>Detailed</button>
+          </div>
         </div>
         {err && <p className="error">{err}</p>}
       </section>
 
       {!res ? <div className="spinner" /> : !res.list.length ? <section className="card"><p className="muted">No attendance marked in this period.</p></section> : (
         <>
+          {view === 'sheet' && (
+            <section className="card">
+              <h3>Weekly attendance — number of students present</h3>
+              {blocks.map((b) => (
+                <div key={b.name} className="table-wrap ws-sheet-wrap">
+                  <table className="ws-sheet">
+                    <thead>
+                      <tr><th /> {res.list.map((w) => <th key={w.w} className="wk">Week {w.n}</th>)}<th className="wk">Total</th></tr>
+                      <tr className="dark"><th>{b.name}</th>{res.list.map((w) => <th key={w.w} className="num" title={`${w.label} · class: ${w.dayList.map(short).join(', ')}`}>{dm(w.dayList[0])}</th>)}<th className="num">{res.list.length} weeks</th></tr>
+                    </thead>
+                    <tbody>
+                      {sheetLines(b.r).map((l) => (
+                        <tr key={l.label} className={l.pctRow ? 'pct' : l.g === 'total' ? 'tot' : ''}>
+                          <td>{l.label}</td>
+                          {l.cells.map((v, k) => <td key={k} className={`num ${l.pctRow && parseInt(v, 10) < 75 ? 'low' : ''}`}>{v}</td>)}
+                          <td className="num"><b>{l.tot}</b></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+              <p className="small muted">Numbers = students present (late counts as present). % = total present ÷ students expected that week (excused not counted). Hover a date to see the week.</p>
+            </section>
+          )}
           <section className="card">
             <div className="ws-cards">
               <Card k="boys" label="👦 Boys" cls="boys" n={res.people.boys} />
@@ -138,7 +193,7 @@ export default function WeeklySummary({ classes }) {
             {res.people.other > 0 && <p className="small muted">{res.people.other} student{res.people.other === 1 ? ' has' : 's have'} no gender in the student form — counted in the total only. Add it under Students → Edit.</p>}
           </section>
 
-          <section className="card">
+          {view === 'detail' && <section className="card">
             <h3>Week by week</h3>
             <div className="table-wrap">
               <table className="table ws-table">
@@ -164,7 +219,7 @@ export default function WeeklySummary({ classes }) {
                 </tbody>
               </table>
             </div>
-          </section>
+          </section>}
 
           <section className="card">
             <h3>Trend</h3>

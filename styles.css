@@ -1065,3 +1065,14 @@ tr.audit-flag td { background: #fdf1ef; } tr.audit-flag td:nth-child(3) { color:
 .ws-bars .b, .ws-b { background: #3b78d8; } .ws-bars .g, .ws-g { background: #d6559a; } .ws-bars .t, .ws-t { background: #23a05a; }
 .ws-col small { font-size: .7rem; color: var(--muted); }
 .ws-table td, .ws-table th { padding-left: 8px; padding-right: 8px; } .ws-mini { width: 40px; }
+.ws-sheet-wrap { margin: 10px 0 16px; }
+.ws-sheet { border-collapse: collapse; min-width: 100%; font-size: .9rem; }
+.ws-sheet th, .ws-sheet td { border: 1px solid #e6dfcf; padding: 7px 12px; white-space: nowrap; }
+.ws-sheet thead tr:first-child th { border: 0; border-bottom: 1px solid #e6dfcf; font-weight: 500; color: var(--ink); text-align: left; background: none; }
+.ws-sheet tr.dark th { background: var(--navy, #1c2f55); color: #fff; font-weight: 700; text-align: right; }
+.ws-sheet tr.dark th:first-child { text-align: center; min-width: 170px; }
+.ws-sheet td:first-child { font-weight: 600; }
+.ws-sheet tr.tot td { background: #f6f1e6; font-weight: 700; }
+.ws-sheet tr.pct td { font-weight: 700; color: #1d6b3a; }
+.ws-sheet tr.pct td.low { color: #b3421f; }
+.ws-sheet td.num, .ws-sheet th.num { text-align: right; } .ws-sheet tr.dark th { text-transform: none; letter-spacing: 0; }
