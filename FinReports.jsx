@@ -8,15 +8,34 @@ import { getSettings } from './settings.js';
 import FeeStatement from './FeeStatement.jsx';
 import { useFeeData } from './Fees.jsx';
 import { budgetRows } from './Budget.jsx';
+import { MonthlySummary, Register, Ledger, FeeCollection, Discounts, OutstandingPayroll, Cancelled, AuditTrail } from './FinReports2.jsx';
 import { money, cur, round2, monthStart, monthLabel, monthEnd, finYear, yearLabels, isMissing, NEEDS_SQL, STATUS_TEXT } from './finance.js';
 
 const REPORTS = [
-  ['ie', 'Income & expense statement', 'Totals by category for any period'],
-  ['cash', 'Cash book', 'Every amount in and out, day by day, with the running balance'],
-  ['recv', 'Receivables (fees owed)', 'Who owes how much, and since when — with WhatsApp reminders'],
-  ['stmt', 'Student payment statement', 'Fees charged, payments and balance for one student or family'],
-  ['staff', 'Staff payment summary', 'Payslips paid for each staff member, month by month'],
-  ['budget', 'Budget vs actual', 'Planned against real income and spending for the year'],
+  ['Statements', [
+    ['ie', 'Income & expense statement', 'Totals by category for any period'],
+    ['monthly', 'Monthly summary', 'Income, expenses and result for each month of the year'],
+    ['budget', 'Budget vs actual', 'Planned against real income and spending for the year'],
+  ]],
+  ['Money in & out', [
+    ['cash', 'Cash book', 'Every amount in and out, day by day, with the running balance'],
+    ['register', 'Receipts & vouchers register', 'Every receipt or voucher, with totals by method and by person (cash hand-over)'],
+    ['ledger', 'Category ledger', 'All entries for each category, with running totals'],
+  ]],
+  ['Fees', [
+    ['recv', 'Receivables (fees owed)', 'Who owes how much, and since when — with WhatsApp reminders'],
+    ['feecoll', 'Fee collection', 'Charged, collected and outstanding for each month or class'],
+    ['disc', 'Discounts & free places', 'Brother / sister discounts, free places and other discounts given'],
+    ['stmt', 'Student payment statement', 'Fees charged, payments and balance for one student or family'],
+  ]],
+  ['Staff', [
+    ['payroll', 'Outstanding payroll', 'Staff not yet paid: prepared payslips and months with no payslip'],
+    ['staff', 'Staff payment summary', 'Payslips paid for each staff member, month by month'],
+  ]],
+  ['Control & audit', [
+    ['audit', 'Audit trail', 'Who added, changed or cancelled what, and when — before and after'],
+    ['cancel', 'Cancelled entries', 'Cancelled receipts, vouchers, payslips and fees with the reasons'],
+  ]],
 ];
 const fmt = (rows) => rows.map((r) => Object.values(r).map((v) => (typeof v === 'number' ? money(v, false) : v)));
 
@@ -30,12 +49,17 @@ export default function FinReports() {
     <>
       <section className="card">
         <h2>Finance reports</h2>
-        <div className="report-pick">
-          {REPORTS.map(([k, t, d]) => (
-            <button key={k} className={`report-tile ${rep === k ? 'on' : ''}`} onClick={() => setRep(k)}><b>{t}</b><span>{d}</span></button>
-          ))}
-        </div>
-        {['ie', 'cash', 'staff'].includes(rep) && (
+        {REPORTS.map(([group, list]) => (
+          <div key={group} className="report-group">
+            <h4>{group}</h4>
+            <div className="report-pick">
+              {list.map(([k, t, d]) => (
+                <button key={k} className={`report-tile ${rep === k ? 'on' : ''}`} onClick={() => setRep(k)}><b>{t}</b><span>{d}</span></button>
+              ))}
+            </div>
+          </div>
+        ))}
+        {['ie', 'cash', 'staff', 'register', 'ledger', 'cancel', 'audit'].includes(rep) && (
           <div className="filters">
             <label className="inline">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
             <label className="inline">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
@@ -50,6 +74,14 @@ export default function FinReports() {
       {rep === 'stmt' && <StudentStatement />}
       {rep === 'staff' && <StaffSummary from={from} to={to} period={period} />}
       {rep === 'budget' && <BudgetReport />}
+      {rep === 'monthly' && <MonthlySummary />}
+      {rep === 'register' && <Register from={from} to={to} period={period} />}
+      {rep === 'ledger' && <Ledger from={from} to={to} period={period} />}
+      {rep === 'feecoll' && <FeeCollection />}
+      {rep === 'disc' && <Discounts />}
+      {rep === 'payroll' && <OutstandingPayroll />}
+      {rep === 'cancel' && <Cancelled from={from} to={to} period={period} />}
+      {rep === 'audit' && <AuditTrail from={from} to={to} period={period} />}
     </>
   );
 }
