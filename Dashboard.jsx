@@ -63,7 +63,7 @@ export default function Dashboard({ go, profile }) {
       count(supabase.from('students').select('id', { count: 'exact', head: true }).eq('status', 'pending')),
       count(supabase.from('students').select('id', { count: 'exact', head: true }).eq('status', 'approved')),
       count(supabase.from('students').select('id', { count: 'exact', head: true }).eq('status', 'approved').is('class_id', null)),
-      count(supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'teacher')),
+      supabase.from('profiles').select('*').eq('role', 'teacher').then(({ data }) => (data || []).filter((p) => p.active !== false).length),
       supabase.from('classes').select('*').order('name').then(({ data }) => data || []),
       fetchAllRows(() => supabase.from('students').select('id, full_name, student_code, class_id, gender').eq('status', 'approved')),
       fetchAllRows(() => supabase.from('attendance').select('student_id, class_id, att_date, status').gte('att_date', since)),

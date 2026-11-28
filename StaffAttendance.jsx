@@ -16,6 +16,7 @@ export default function StaffAttendance() {
   const settings = useSettings();
   const [date, setDate] = useState(() => lastClassDay(getSettings().class_days));
   const [staff, setStaff] = useState([]);
+  const [allStaff, setAllStaff] = useState([]);
   const [rows, setRows] = useState({});     // profile_id -> saved row
   const [marks, setMarks] = useState({});   // profile_id -> status (incl. unsaved)
   const [loading, setLoading] = useState(true);
@@ -31,13 +32,15 @@ export default function StaffAttendance() {
   async function load() {
     setLoading(true); setErr(''); setMsg('');
     const [{ data: st, error: e1 }, { data: at, error: e2 }] = await Promise.all([
-      supabase.from('profiles').select('id, full_name, email, staff_code, role, staff_title').in('role', ['teacher', 'admin']).order('full_name'),
+      supabase.from('profiles').select('*').in('role', ['teacher', 'admin']).order('full_name'),
       supabase.from('staff_attendance').select('*').eq('att_date', date),
     ]);
     const e = e1 || e2;
     if (e) setErr(/staff_attendance/.test(e.message) ? 'Staff attendance is not installed yet. Run update-11.sql in Supabase → SQL Editor.' : e.message);
     const byId = Object.fromEntries((at || []).map((r) => [r.profile_id, r]));
-    setStaff(st || []);
+    setAllStaff(st || []);
+    setAllStaff(st || []);
+    setStaff((st || []).filter((p) => p.active !== false || byId[p.id])); // deactivated staff leave the list (unless already marked that day)
     setRows(byId);
     setMarks(Object.fromEntries(Object.entries(byId).map(([k, r]) => [k, r.status])));
     setLoading(false);
@@ -83,8 +86,9 @@ export default function StaffAttendance() {
     setErr('');
     try {
       const recs = await fetchAllRows(() => supabase.from('staff_attendance').select('*').gte('att_date', from).lte('att_date', to).order('att_date'));
-      const name = Object.fromEntries(staff.map((p) => [p.id, p]));
-      const summary = staff.map((p) => {
+      const name = Object.fromEntries(allStaff.map((p) => [p.id, p]));
+      // deactivated staff stay in the report only if they have records in the range
+      const summary = allStaff.filter((p) => p.active !== false || recs.some((r) => r.profile_id === p.id)).map((p) => {
         const mine = recs.filter((r) => r.profile_id === p.id);
         const c = (s) => mine.filter((r) => r.status === s).length;
         const total = mine.length;

@@ -12,7 +12,7 @@ export default function Team({ profile }) {
   const editor = can(profile, 'team');
   const list = useQuery(() => supabase.from('team_members').select('*').order('sort_order').order('full_name'));
   const staff = useQuery(() => editor
-    ? supabase.from('profiles').select('id, full_name, phone, email, role, staff_code').in('role', ['teacher', 'admin']).order('full_name')
+    ? supabase.from('profiles').select('*').in('role', ['teacher', 'admin']).order('full_name')
     : Promise.resolve({ data: [] }), [editor]);
   const [editing, setEditing] = useState(null);
   const [err, setErr] = useState('');
@@ -108,7 +108,7 @@ export default function Team({ profile }) {
               <label className="span2">Link to a staff login (optional — fills in name & contacts)
                 <select name="profile_id" defaultValue={editing.profile_id || ''} onChange={(e) => pickStaff(e.target.value)}>
                   <option value="">— not linked —</option>
-                  {staff.data.map((p) => <option key={p.id} value={p.id}>{p.full_name || p.email}{p.staff_code ? ` (${p.staff_code})` : ''}</option>)}
+                  {staff.data.filter((p) => p.active !== false).map((p) => <option key={p.id} value={p.id}>{p.full_name || p.email}{p.staff_code ? ` (${p.staff_code})` : ''}</option>)}
                 </select>
               </label>
             )}

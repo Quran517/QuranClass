@@ -1,3 +1,4 @@
+import { typeName } from './usertypes.js';
 // Areas the admin can give to a teacher (Users → Access).
 export const AREAS = [
   ['dashboard', 'Dashboard', 'Overview, charts and alerts'],
@@ -34,7 +35,7 @@ export const isAdmin = (profile) => profile?.role === 'admin';
 export function roleLabel(p) {
   if (!p) return '';
   if (p.role === 'admin') return 'Admin';
-  if (p.role === 'teacher') return p.staff_title === 'assistant' ? 'Admin assistant' : p.staff_title === 'principal' ? 'Principal' : p.staff_title === 'accountant' ? 'Treasurer / accountant' : 'Teacher';
+  if (p.role === 'teacher') return p.staff_title ? typeName(p.staff_title) : 'Teacher';
   if (p.role === 'parent') return 'Parent';
   return 'Student';
 }

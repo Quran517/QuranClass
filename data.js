@@ -29,7 +29,7 @@ export const fetchGroups = () =>
     .then((r) => (r.error && /class_groups/.test(r.error.message) ? { data: [], error: null, missing: true } : r));
 
 export const fetchTeachers = () =>
-  supabase.from('profiles').select('id, full_name, email, phone, role, staff_code').in('role', ['teacher', 'admin']).order('full_name');
+  supabase.from('profiles').select('*').in('role', ['teacher', 'admin']).order('full_name'); // includes `active` (deactivated staff) when installed
 
 // Classes this person can work with in an area (attendance, reports, idcards).
 // Admins and teachers given that area see all classes; others only their own.

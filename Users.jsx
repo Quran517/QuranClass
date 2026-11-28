@@ -4,8 +4,9 @@ import { useQuery } from './data.js';
 import { formatDate, whatsappLink, realEmail, cleanUsername, USERNAME_RULE, usernameError, classTag } from './util.js';
 import { downloadExcel, downloadPdf } from './exports.js';
 import Modal from './Modal.jsx';
-import { getSettings } from './settings.js';
-import { AREAS, ASSISTANT_PERMS, PRINCIPAL_PERMS, roleLabel, ACCOUNTANT_PERMS } from './perms.js';
+import { getSettings, useSettings } from './settings.js';
+import { staffTypes, staffType, typeName, newTypeKey, saveStaffTypes } from './usertypes.js';
+import { AREAS, roleLabel } from './perms.js';
 
 // 0551234567 style: digits only, Saudi numbers start with 0
 function localPhone(p) {
@@ -39,6 +40,8 @@ function loginMessage({ full_name, email, password, role, staff_code, student_co
 export default function Users({ me }) {
   const list = useQuery(() => supabase.from('profiles').select('*').order('created_at', { ascending: false }));
   const [showInactive, setShowInactive] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+  useSettings(); // re-draw when the user types change
   const linked = useQuery(() => supabase.from('students').select('profile_id, student_code, full_name, guardian_phone, whatsapp').not('profile_id', 'is', null));
   const studentCode = Object.fromEntries((linked.data || []).map((s) => [s.profile_id, s.student_code]));
   const freeStudents = useQuery(() =>
@@ -78,22 +81,21 @@ export default function Users({ me }) {
   async function changeRole(p, choice) {
     setErr(''); setSaved('');
     if (p.id === me.id && choice !== 'admin' && !window.confirm('You are removing your own admin access. Continue?')) return;
-    const newRole = ['assistant', 'principal', 'accountant'].includes(choice) ? 'teacher' : choice;
+    const t = staffType(choice);
+    const newRole = t ? 'teacher' : choice;
     const update = { role: newRole };
     if (meAdmin && newRole === 'teacher') {
-      update.staff_title = ['assistant', 'principal', 'accountant'].includes(choice) ? choice : null;
-      if (choice === 'assistant') update.permissions = ASSISTANT_PERMS;
-      else if (choice === 'principal') update.permissions = PRINCIPAL_PERMS;
-      else if (choice === 'accountant') update.permissions = ACCOUNTANT_PERMS;
+      update.staff_title = t ? t.key : null;
+      if (t) update.permissions = t.perms || [];
       else if (p.staff_title) update.permissions = [];
     }
     let { error } = await supabase.from('profiles').update(update).eq('id', p.id);
     if (error && /staff_title/.test(error.message)) {
-      setErr('The Admin assistant type is not installed yet. Run update-10.sql in Supabase → SQL Editor.');
+      setErr('This user type needs a database update. Run update-30.sql in Supabase → SQL Editor.');
       return;
     }
     if (error) setErr(/last admin/.test(error.message) ? 'This is the last admin — make someone else admin first.' : error.message);
-    else { setSaved(`${p.full_name || p.email} is now ${choice === 'assistant' ? 'an Admin assistant' : choice === 'principal' ? 'the Principal' : choice === 'accountant' ? 'the Treasurer / accountant' : newRole}.`); list.reload(); }
+    else { setSaved(`${p.full_name || p.email} is now ${t ? t.name : { student: 'a Student', parent: 'a Parent', teacher: 'a Teacher', admin: 'an Admin' }[newRole] || newRole}.`); list.reload(); }
   }
 
   // Existing student logins without a username: let them sign in with the parent's mobile number.
@@ -163,7 +165,7 @@ export default function Users({ me }) {
     const c = creating;
     let { data, error } = await supabase.rpc('admin_create_user', {
       p_email: c.email, p_password: c.password, p_full_name: c.full_name, p_phone: c.phone || null,
-      p_role: ['assistant', 'principal', 'accountant'].includes(c.role) ? 'teacher' : c.role,
+      p_role: staffType(c.role) ? 'teacher' : c.role,
       p_student_id: c.role === 'student' && c.student_id ? c.student_id : c.role === 'parent' && c.children[0] ? c.children[0] : null,
     });
     if (!error && c.role === 'parent' && c.children.length > 1) {
@@ -174,13 +176,10 @@ export default function Users({ me }) {
       const { error: eg } = await supabase.from('profiles').update({ gender: c.gender }).eq('id', data.id);
       if (eg && !/gender/.test(eg.message)) error = { message: `Login created, but gender not saved: ${eg.message}` };
     }
-    if (!error && c.role === 'accountant') {
-      const { error: e6 } = await supabase.from('profiles').update({ staff_title: 'accountant', permissions: ACCOUNTANT_PERMS }).eq('id', data.id);
-      if (e6) error = { message: /staff_title/.test(e6.message) ? 'Login created, but the Treasurer type needs update-28.sql in Supabase.' : e6.message };
-    }
-    if (!error && c.role === 'principal') {
-      const { error: e5 } = await supabase.from('profiles').update({ staff_title: 'principal', permissions: PRINCIPAL_PERMS }).eq('id', data.id);
-      if (e5) error = { message: e5.message };
+    if (!error && staffType(c.role)) {
+      const t = staffType(c.role);
+      const { error: e6 } = await supabase.from('profiles').update({ staff_title: t.key, permissions: t.perms || [] }).eq('id', data.id);
+      if (e6) error = { message: /staff_title/.test(e6.message) ? `Login created as Teacher. Run update-30.sql in Supabase to use the "${t.name}" type, then change the type under Users.` : e6.message };
     }
     if (!error && cleanUsername(c.username)) {
       const u = cleanUsername(c.username);
@@ -188,10 +187,6 @@ export default function Users({ me }) {
         ? await supabase.from('profiles').update({ username: u }).eq('id', data.id)
         : { error: { message: 'profiles_username_format' } };
       if (e3) error = { message: `Login created, but the username was not saved: ${usernameError(e3)} Set it with the Login button.` };
-    }
-    if (!error && c.role === 'assistant') {
-      const { error: e2 } = await supabase.from('profiles').update({ staff_title: 'assistant', permissions: ASSISTANT_PERMS }).eq('id', data.id);
-      if (e2) error = { message: /staff_title/.test(e2.message) ? 'Login created as Teacher. Run update-10.sql in Supabase to enable Admin assistants, then change the type under Users.' : e2.message };
     }
     setBusy(false);
     if (error) {
@@ -268,9 +263,10 @@ export default function Users({ me }) {
           {noPhoneLogin.length > 0 && (
             <button className="btn ghost" onClick={phoneUsernames} disabled={busy}>Parent mobile as sign-in for {noPhoneLogin.length} student login{noPhoneLogin.length === 1 ? '' : 's'}</button>
           )}
-          <button className="btn ghost" onClick={() => setFamilies(true)}>+ Parent logins by guardian phone</button>
+          {meAdmin && <button className="btn ghost" onClick={() => setTypesOpen(true)}>⚙ User types</button>}
+          <button className="btn ghost" onClick={() => setFamilies(true)}>+ Family logins (one per phone number)</button>
           {(freeStudents.data || []).length > 0 && (
-            <button className="btn ghost" onClick={() => setBulk(true)}>+ Student logins for many ({freeStudents.data.length} without a login)</button>
+            <button className="btn ghost" onClick={() => setBulk(true)}>+ Student / family logins for many</button>
           )}
         </div>
       </div>
@@ -314,9 +310,7 @@ export default function Users({ me }) {
                         <option value="student">Student</option>
                         <option value="parent">Parent</option>
                         <option value="teacher">Teacher</option>
-                        {(meAdmin || p.staff_title === 'principal') && <option value="principal">Principal</option>}
-                        {(meAdmin || p.staff_title === 'assistant') && <option value="assistant">Admin assistant</option>}
-                        {(meAdmin || p.staff_title === 'accountant') && <option value="accountant">Treasurer / accountant</option>}
+                        {staffTypes().filter((t) => meAdmin || p.staff_title === t.key).map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
                         {(meAdmin || p.role === 'admin') && <option value="admin">Admin</option>}
                       </select>
                       {p.role === 'teacher' && (p.permissions || []).length > 0 && (
@@ -345,19 +339,20 @@ export default function Users({ me }) {
       )}
 
       {creating && (
-        <Modal title={{ student: 'Create student login', parent: 'Create parent login', admin: 'Create admin login', assistant: 'Create Admin assistant login', principal: 'Create Principal login', accountant: 'Create Treasurer / accountant login' }[creating.role] || 'Create teacher login'} onClose={() => setCreating(null)}>
+        <Modal title={{ student: 'Create student login', parent: 'Create parent login', admin: 'Create admin login' }[creating.role] || (staffType(creating.role) ? `Create ${staffType(creating.role).name} login` : 'Create teacher login')} onClose={() => setCreating(null)}>
           <form className="form-grid" onSubmit={create}>
             <label>Login type
               <select value={creating.role} onChange={(e) => setCreating({ ...creating, role: e.target.value })}>
                 <option value="teacher">Teacher</option>
-                {meAdmin && <option value="principal">Principal</option>}
-                {meAdmin && <option value="assistant">Admin assistant</option>}
-                {meAdmin && <option value="accountant">Treasurer / accountant</option>}
+                {meAdmin && staffTypes().map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
                 <option value="student">Student</option>
                 <option value="parent">Parent</option>
                 {meAdmin && <option value="admin">Admin</option>}
               </select>
             </label>
+            {staffType(creating.role) && !staffType(creating.role).builtin && (
+              <p className="span2 small notice-inline">A <b>{staffType(creating.role).name}</b> gets this access: {(staffType(creating.role).perms || []).map((k) => AREAS.find(([a]) => a === k)?.[1] || k).join(', ') || 'their own classes only'}. Change it under <b>User types</b>.</p>
+            )}
             {creating.role === 'accountant' && (
               <p className="span2 small notice-inline">The <b>Treasurer / accountant</b> sees only the Finance pages: income & expenses, fees & collection, staff payments, budget and finance reports. The admin keeps full control.</p>
             )}
@@ -445,9 +440,7 @@ export default function Users({ me }) {
                 <option value="student">Student</option>
                 <option value="parent">Parent</option>
                 <option value="teacher">Teacher</option>
-                {(meAdmin || resetting.staff_title === 'principal') && <option value="principal">Principal</option>}
-                {(meAdmin || resetting.staff_title === 'assistant') && <option value="assistant">Admin assistant</option>}
-                        {(meAdmin || resetting.staff_title === 'accountant') && <option value="accountant">Treasurer / accountant</option>}
+                        {staffTypes().filter((t) => meAdmin || resetting.staff_title === t.key).map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
                 {(meAdmin || resetting.role === 'admin') && <option value="admin">Admin</option>}
               </select>
             </label>
@@ -502,6 +495,7 @@ export default function Users({ me }) {
         <BulkParentLogins students={allStudents.data || []} profiles={list.data || []} linkedStudents={linked.data || []}
           onClose={() => { setFamilies(false); list.reload(); linked.reload(); pendingLinks.reload(); }} />
       )}
+      {typesOpen && <UserTypes profiles={list.data || []} onClose={() => { setTypesOpen(false); list.reload(); }} />}
       {bulk && (
         <BulkStudentLogins students={freeStudents.data || []} classes={classList.data || []}
           onClose={() => { setBulk(false); list.reload(); linked.reload(); freeStudents.reload(); }} />
@@ -590,12 +584,16 @@ function BulkStudentLogins({ students, classes, onClose }) {
   const [openG, setOpenG] = useState(new Set());
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState(null); // [{ s, password, username, note, error }]
-  const [signIn, setSignIn] = useState('phone'); // 'phone' = parent's mobile number, 'id' = Student ID only
+  const [signIn, setSignIn] = useState('family'); // 'family' = one login per parent mobile for all the children, 'phone' = each child gets mobile / mobile-2, 'id' = Student ID only
   const [pwMode, setPwMode] = useState('random'); // 'random' or 'phone'
   const cls = (id) => classes.find((c) => c.id === id);
   const parentPhone = (s) => s.guardian_phone || s.whatsapp || '';
   const byAge = (a, b) => String(a.date_of_birth || '9999').localeCompare(String(b.date_of_birth || '9999')) || a.full_name.localeCompare(b.full_name);
-  const list = students.filter((s) => !q || `${s.full_name} ${s.student_code} ${parentPhone(s)} ${s.guardian_name || ''}`.toLowerCase().includes(q.toLowerCase()));
+  // children already in a family (parent) login don't need a login of their own
+  const [inFamily, setInFamily] = useState(null);
+  useEffect(() => { supabase.from('parent_links').select('student_id').then(({ data }) => setInFamily(new Set((data || []).map((l) => l.student_id)))); }, []);
+  const famCount = students.filter((s) => inFamily?.has(s.id)).length;
+  const list = students.filter((s) => !inFamily?.has(s.id)).filter((s) => !q || `${s.full_name} ${s.student_code} ${parentPhone(s)} ${localPhone(parentPhone(s))} ${s.guardian_name || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   // groups: one per registered parent mobile (brothers & sisters together), or one per class
   const groups = useMemo(() => {
@@ -619,6 +617,7 @@ function BulkStudentLogins({ students, classes, onClose }) {
   const families = groups.filter((g) => groupBy === 'family' && g.key !== 'none' && g.kids.length > 1).length;
 
   async function run() {
+    if (signIn === 'family') return runFamily();
     const out = [];
     // eldest first in each family, so the eldest gets the plain mobile number and the next -2, -3 …
     const order = groups.flatMap((g) => g.kids).filter((s) => !off.has(s.id));
@@ -643,8 +642,48 @@ function BulkStudentLogins({ students, classes, onClose }) {
     }
     setBusy(''); setDone(out);
   }
+  // One login per parent mobile: brothers and sisters are all seen in that one login (Family page).
+  // Students with no parent mobile get their own login with the Student ID.
+  async function runFamily() {
+    const out = [];
+    const todo = groups.map((g) => ({ ...g, kids: g.kids.filter((s) => !off.has(s.id)) })).filter((g) => g.kids.length);
+    // students with no parent mobile: their own login, signing in with the Student ID
+    const lone = todo.flatMap((g) => g.kids).filter((s) => !localPhone(parentPhone(s)));
+    for (const [k, s] of lone.entries()) {
+      setBusy(`${k + 1} of ${lone.length} without a mobile`);
+      const password = makePassword();
+      const { error } = await supabase.rpc('admin_create_user', { p_email: s.email || '', p_password: password, p_full_name: s.full_name, p_phone: null, p_role: 'student', p_student_id: s.id });
+      out.push({ s, password, username: '', note: 'no parent mobile — signs in with the Student ID', error: error?.message || '', fam: '' });
+    }
+    // families (by mobile), whatever the grouping on screen
+    const fams = new Map();
+    for (const s of picked) { const m = localPhone(parentPhone(s)); if (m) { if (!fams.has(m)) fams.set(m, []); fams.get(m).push(s); } }
+    let n = 0;
+    for (const [mobile, kids] of fams) {
+      setBusy(`family ${++n} of ${fams.size}`);
+      kids.sort(byAge);
+      // a family login with this number may already exist — then just add the children to it
+      const { data: ex } = await supabase.from('profiles').select('id, role, username').eq('username', mobile).limit(1);
+      let parentCode = '', parentId = ex?.[0]?.role === 'parent' ? ex[0].id : null, password = '', username = parentId ? mobile : '', note = parentId ? 'added to the existing family login (password unchanged)' : '', error = '';
+      if (!parentId) {
+        password = pwMode === 'phone' ? mobile : makePassword();
+        const r = await supabase.rpc('admin_create_user', { p_email: '', p_password: password, p_full_name: kids[0].guardian_name || `Parent of ${kids[0].full_name}`, p_phone: mobile, p_role: 'parent', p_student_id: kids[0].id });
+        if (r.error) { kids.forEach((s) => out.push({ s, error: r.error.message })); continue; }
+        parentId = r.data.id;
+        if (!ex?.length) {
+          const { data: d2, error: e2 } = await supabase.from('profiles').update({ username: mobile }).eq('id', parentId).select('id');
+          if (!e2 && d2?.length) username = mobile; else note = 'mobile number not saved as sign-in — use the Parent ID';
+        } else note = 'this mobile number is already used by another login — use the Parent ID';
+        parentCode = r.data.staff_code || '';
+      }
+      const { error: e3 } = await supabase.from('parent_links').upsert(kids.map((c) => ({ parent_id: parentId, student_id: c.id, verified: true })), { onConflict: 'parent_id,student_id', ignoreDuplicates: true });
+      if (e3) error = `Children not all linked: ${e3.message}`;
+      kids.forEach((s) => out.push({ s, password, username: username || parentCode || '', note, error: '', linkErr: error, fam: mobile, family: true }));
+    }
+    setBusy(''); setDone(out);
+  }
   const ok = (done || []).filter((r) => !r.error);
-  const rows = () => ok.map(({ s, password, username }) => ({ 'Parent mobile': parentPhone(s), Parent: s.guardian_name || '', Name: s.full_name, 'Student ID': s.student_code, Class: s.class_id ? classTag(cls(s.class_id)) : '', 'Sign in with': username || s.student_code, Password: password }));
+  const rows = () => ok.map(({ s, password, username, family }) => ({ Login: family ? 'Family (all children)' : 'Student', 'Parent mobile': parentPhone(s), Parent: s.guardian_name || '', Name: s.full_name, 'Student ID': s.student_code, Class: s.class_id ? classTag(cls(s.class_id)) : '', 'Sign in with': username || s.student_code, Password: password }));
   // one WhatsApp per family with every child's login
   const famDone = useMemo(() => {
     const m = new Map();
@@ -653,6 +692,12 @@ function BulkStudentLogins({ students, classes, onClose }) {
   }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
   const famMsg = (list2) => {
     const st = getSettings();
+    if (list2[0].family) {
+      const r = list2[0];
+      return `Assalamu Alaikum ${r.s.guardian_name || 'Parent'},\n\nYour family login for ${st.school_name} — one login for ${list2.length > 1 ? 'all your children' : 'your child'}:\n` +
+        `Sign in: ${r.username}\n${r.password ? `Password: ${r.password}\n` : '(use your existing password)\n'}` +
+        `Children: ${list2.map((x) => `${x.s.full_name} (${x.s.student_code})`).join(', ')}\n\nAfter signing in you can see each child's attendance, Quran progress, results, certificates and fees.\n\nWebsite: ${window.location.origin}\nPlease change the password after the first sign-in (Account).\n\nJazakAllahu khairan.`;
+    }
     return `Assalamu Alaikum ${list2[0].s.guardian_name || 'Parent'},\n\nStudent logins for ${st.school_name}:\n` +
       list2.map((r) => `• ${r.s.full_name} (${r.s.student_code}) — sign in: ${r.username || r.s.student_code} · password: ${r.password}`).join('\n') +
       `\n\nWebsite: ${window.location.origin}\nPlease change the password after the first sign-in (Account).\n\nJazakAllahu khairan.`;
@@ -663,18 +708,20 @@ function BulkStudentLogins({ students, classes, onClose }) {
     <Modal title={done ? `Student logins created (${ok.length})` : 'Create student logins'} onClose={busy ? () => {} : onClose}>
       {!done ? (
         <>
-          <p className="small muted">Students without a login, grouped by their <b>registered parent mobile number</b> — brothers and sisters appear together. Tick a whole family, or single students.</p>
+          {famCount > 0 && <p className="small muted">{famCount} student{famCount === 1 ? ' is' : 's are'} already in a family login and not shown.</p>}
+          <p className="small muted">Students without a login, grouped by their <b>registered parent mobile number</b>. With <b>one family login per mobile number</b>, brothers and sisters share one sign-in (the parent's mobile) and every child is seen there — no more 0551234567-2, -3.</p>
           <div className="filters">
             <select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} aria-label="Group by">
               <option value="family">Group by parent mobile (families)</option>
               <option value="class">Group by class</option>
             </select>
             <select value={signIn} onChange={(e) => setSignIn(e.target.value)} aria-label="Sign in with">
-              <option value="phone">Sign in with the parent's mobile number</option>
-              <option value="id">Sign in with the Student ID only</option>
+              <option value="family">One family login per mobile number — sees all the children</option>
+              <option value="phone">A login for each child (mobile, mobile-2 …)</option>
+              <option value="id">A login for each child — Student ID only</option>
             </select>
             <select value={pwMode} onChange={(e) => setPwMode(e.target.value)} aria-label="Password">
-              <option value="random">Password: a new password for each student</option>
+              <option value="random">Password: a new password for each {signIn === 'family' ? 'family' : 'student'}</option>
               <option value="phone">Password: the parent's mobile number</option>
             </select>
             <input type="search" placeholder="Search name, ID or mobile…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -692,7 +739,7 @@ function BulkStudentLogins({ students, classes, onClose }) {
                   <div className="lg-gh">
                     <input type="checkbox" checked={sel === g.kids.length} ref={(el) => { if (el) el.indeterminate = sel > 0 && sel < g.kids.length; }} onChange={(e) => setMany(g.kids, e.target.checked)} aria-label={`Select ${g.title}`} />
                     <button type="button" className="lg-title" onClick={() => { const n = new Set(openG); if (n.has(g.key)) n.delete(g.key); else n.add(g.key); setOpenG(n); }}>
-                      <b>{g.title}</b> <span>{g.sub}</span>
+                      <b>{g.title}</b> <span>{g.sub}{signIn === 'family' && groupBy === 'family' && g.key !== 'none' ? ` · one login: ${g.key}` : ''}</span>
                     </button>
                     <span className="lg-cnt">{sel} of {g.kids.length} selected</span>
                   </div>
@@ -704,6 +751,7 @@ function BulkStudentLogins({ students, classes, onClose }) {
                         {groupBy === 'family' ? (s.class_id ? classTag(cls(s.class_id)) : 'No class') : (localPhone(parentPhone(s)) || 'no parent mobile')}
                         {s.status === 'pending' ? ' · pending admission' : ''}
                         {signIn === 'phone' && groupBy === 'family' && g.key !== 'none' && <> · sign in <b>{i === 0 ? g.key : `${g.key}-${i + 1}`}</b></>}
+                        {signIn === 'family' && groupBy === 'family' && g.key === 'none' && <> · own login with the Student ID</>}
                       </span>
                     </label>
                   ))}
@@ -712,6 +760,7 @@ function BulkStudentLogins({ students, classes, onClose }) {
             })}
             {!list.length && <p className="muted small" style={{ padding: 12 }}>Every student here already has a login.</p>}
           </div>
+          {signIn === 'family' && <p className="small muted">Each mobile number gets <b>one family login</b> (e.g. <b>0551234567</b>). Signing in with it shows <b>all the children</b> on that number — attendance, Quran progress, results, certificates and fees. Children without a parent mobile get their own login with the Student ID.</p>}
           {signIn === 'phone' && <p className="small muted">The eldest child signs in with the parent's number (e.g. <b>0551234567</b>), the next with <b>0551234567-2</b>, then <b>-3</b>. Every child can also use their Student ID.</p>}
           <div className="actions">
             <button className="btn" onClick={run} disabled={!picked.length || !!busy}>{busy ? `Creating ${busy}…` : `Create ${picked.length} login${picked.length === 1 ? '' : 's'}`}</button>
@@ -737,7 +786,7 @@ function BulkStudentLogins({ students, classes, onClose }) {
                   {fl.map((r) => (
                     <div key={r.s.id} className="lg-row">
                       <span className="pick-name"><b>{r.s.full_name}</b> <span className="muted">{r.s.student_code}</span></span>
-                      <span className="pick-meta small">Sign in: <b>{r.username || r.s.student_code}</b> · Password: <code>{r.password}</code>{r.note ? <span className="muted"> ({r.note})</span> : null}</span>
+                      <span className="pick-meta small">{r.family ? <>Family login </> : null}Sign in: <b>{r.username || r.s.student_code}</b> · Password: <code>{r.password || 'unchanged'}</code>{r.note ? <span className="muted"> ({r.note})</span> : null}</span>
                     </div>
                   ))}
                 </div>
@@ -759,6 +808,7 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
   const [off, setOff] = useState(new Set());
   const [pwMode, setPwMode] = useState('random');
   const [freeNumber, setFreeNumber] = useState(true);
+  const [stopKids, setStopKids] = useState(true);
   const [busy, setBusy] = useState('');
   const [done, setDone] = useState(null);
   const [q, setQ] = useState('');
@@ -810,8 +860,18 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
           const taken = profiles.filter((p) => p.role === 'student' && kidProfiles.includes(p.id) && p.username && (p.username === f.mobile || p.username.startsWith(f.mobile + '-')));
           for (const p of taken) await supabase.from('profiles').update({ username: null }).eq('id', p.id);
         }
-        const { error: e3 } = await supabase.from('profiles').update({ username: f.mobile }).eq('id', parentId);
-        if (!e3) username = f.mobile; else note = 'mobile number already used by another login — sign in with the Parent ID';
+        const { data: d3, error: e3 } = await supabase.from('profiles').update({ username: f.mobile }).eq('id', parentId).select('id');
+        if (!e3 && d3?.length) username = f.mobile; else note = 'mobile number already used by another login — sign in with the Parent ID';
+      }
+      if (stopKids) {
+        // one login per family: the children's own student logins are switched off (nothing is deleted)
+        const kidProfiles = linkedStudents.filter((x) => x.profile_id && f.kids.some((c) => c.student_code === x.student_code)).map((x) => x.profile_id);
+        for (const id of kidProfiles) {
+          if (profiles.find((p) => p.id === id)?.active === false) continue;
+          const { error: e4 } = await supabase.rpc('admin_set_active', { p_user: id, p_active: false });
+          if (e4) { note = (note ? note + '; ' : '') + (/admin_set_active|function/i.test(e4.message) ? "children's own logins not stopped — run update-29.sql first" : e4.message); break; }
+          f.stopped = (f.stopped || 0) + 1;
+        }
       }
       out.push({ f, password, username, note, error });
     }
@@ -828,10 +888,10 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
 
   if (!links) return <Modal title="Parent logins" onClose={onClose}><div className="spinner" /></Modal>;
   return (
-    <Modal title={done ? `Parent logins (${ok.length})` : 'Parent logins by guardian phone'} onClose={busy ? () => {} : onClose}>
+    <Modal title={done ? `Family logins (${ok.length})` : 'Family logins — one per phone number'} onClose={busy ? () => {} : onClose}>
       {!done ? (
         <>
-          <p className="small muted">Students with the <b>same guardian phone</b> are put under <b>one parent login</b>. The parent signs in with the <b>mobile number</b> (or Parent ID PR…) and sees all their children. Families that already have a parent login only get their missing children linked.</p>
+          <p className="small muted"><b>One login per phone number.</b> Students with the <b>same guardian phone</b> are put under <b>one family login</b>. The parent signs in with the <b>mobile number</b> (or Parent ID PR…) and sees all their children. Families that already have a parent login only get their missing children linked.</p>
           <div className="filters">
             <select value={pwMode} onChange={(e) => setPwMode(e.target.value)} aria-label="Password">
               <option value="random">Password: a new password for each parent</option>
@@ -839,7 +899,8 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
             </select>
             <input type="search" placeholder="Search parent, child, phone…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          <label className="check-inline"><input type="checkbox" checked={freeNumber} onChange={(e) => setFreeNumber(e.target.checked)} /> Give the mobile number to the parent — the children then sign in with their Student ID (QC…)</label>
+          <label className="check-inline"><input type="checkbox" checked={freeNumber} onChange={(e) => setFreeNumber(e.target.checked)} /> Give the mobile number to the family login (takes it from a child's login if needed)</label>
+          <label className="check-inline"><input type="checkbox" checked={stopKids} onChange={(e) => setStopKids(e.target.checked)} /> Stop the children's own logins (e.g. 0551234567-2) — the family uses this one login only. Nothing is deleted; you can reactivate them under Users.</label>
           <div className="pick-list">
             <div className="pick-head"><label><input type="checkbox" checked={picked.length === shown.length && shown.length > 0}
               onChange={(e) => { const n = new Set(off); shown.forEach((f) => (e.target.checked ? n.delete(f.mobile) : n.add(f.mobile))); setOff(n); }} />
@@ -878,7 +939,7 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
                 {r.error && !r.password && !r.f.parent ? <span className="pick-meta small low">Not created: {r.error}</span> : (
                   <span className="pick-meta small">
                     {r.f.parent ? <>Linked {r.f.missing.length} more child{r.f.missing.length === 1 ? '' : 'ren'} to the existing login</> : <>Sign in: <b>{r.username || r.f.code}</b> · Password: <code>{r.password}</code></>}
-                    {' '}· {r.f.kids.map((c) => c.full_name).join(', ')}
+                    {' '}· {r.f.kids.map((c) => c.full_name).join(', ')}{r.f.stopped ? ` · ${r.f.stopped} child login${r.f.stopped === 1 ? '' : 's'} stopped` : ''}
                     {(r.note || r.error) && <span className="muted"> ({r.note || r.error})</span>}{' '}
                     {r.password && whatsappLink(r.f.mobile, 'x') && <a className="btn whatsapp small" target="_blank" rel="noreferrer" href={whatsappLink(r.f.mobile, msg(r))}>WhatsApp</a>}
                   </span>
@@ -888,6 +949,107 @@ function BulkParentLogins({ students, profiles, linkedStudents, onClose }) {
           </div></div>
           <div className="actions"><button className="btn ghost" onClick={onClose}>Close</button></div>
         </>
+      )}
+    </Modal>
+  );
+}
+
+// Users → User types: add, rename, change the access of, and delete staff user types.
+function UserTypes({ profiles, onClose }) {
+  const [types, setTypes] = useState(() => staffTypes());
+  const [edit, setEdit] = useState(null); // { key?, name, perms, applyAll }
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const usersOf = (key) => profiles.filter((p) => p.role === 'teacher' && p.staff_title === key);
+  const plainTeachers = profiles.filter((p) => p.role === 'teacher' && !p.staff_title).length;
+  const areaNames = (perms) => (perms || []).map((k) => AREAS.find(([a]) => a === k)?.[1] || k).join(', ');
+
+  async function persist(next, done) {
+    setBusy(true); setErr(''); setMsg('');
+    try { await saveStaffTypes(next); setTypes(staffTypes()); setMsg(done); }
+    catch (e) { setErr(/user_types/.test(e.message || '') ? 'User types need a database update. Run update-30.sql in Supabase → SQL Editor, then try again.' : e.message || String(e)); setBusy(false); return false; }
+    setBusy(false); return true;
+  }
+  async function save(e) {
+    e.preventDefault();
+    const name = edit.name.trim();
+    if (!name) return setErr('Please enter a name.');
+    if (types.some((t) => t.key !== edit.key && t.name.toLowerCase() === name.toLowerCase()) || ['student', 'parent', 'teacher', 'admin'].includes(name.toLowerCase())) return setErr('That name is already used.');
+    const isNew = !edit.key;
+    const key = edit.key || newTypeKey(name, types.map((t) => t.key));
+    const next = isNew ? [...types, { key, name, perms: edit.perms }] : types.map((t) => (t.key === key ? { ...t, name, perms: edit.perms } : t));
+    if (!(await persist(next, isNew ? `User type "${name}" added. Choose it when you create a login or in the type list of any user.` : `User type "${name}" saved.`))) return;
+    if (!isNew && edit.applyAll && usersOf(key).length) {
+      const { error } = await supabase.from('profiles').update({ permissions: edit.perms }).eq('role', 'teacher').eq('staff_title', key);
+      if (error) setErr(`Saved, but the access of existing users was not changed: ${error.message}`);
+      else setMsg(`User type "${name}" saved and the new access given to ${usersOf(key).length} user${usersOf(key).length === 1 ? '' : 's'}.`);
+    }
+    setEdit(null);
+  }
+  async function remove(t) {
+    const n = usersOf(t.key).length;
+    if (!window.confirm(n ? `Delete the user type "${t.name}"?\n\n${n} user${n === 1 ? ' has' : 's have'} this type and will become Teacher (their own classes only). Nobody is deleted.` : `Delete the user type "${t.name}"?`)) return;
+    if (n) {
+      const { error } = await supabase.from('profiles').update({ staff_title: null, permissions: [] }).eq('role', 'teacher').eq('staff_title', t.key);
+      if (error) return setErr(error.message);
+    }
+    await persist(types.filter((x) => x.key !== t.key), `User type "${t.name}" deleted${n ? ` — ${n} user${n === 1 ? ' is' : 's are'} now Teacher` : ''}.`);
+  }
+
+  return (
+    <Modal title="User types" onClose={busy ? () => {} : onClose}>
+      {!edit ? (
+        <>
+          <p className="small muted">Every staff login has a type. The type sets their ready-made access. You can rename the built-in types and change their access, and add your own (for example Coordinator, Office staff, Volunteer).</p>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>User type</th><th>Access</th><th className="num">Users</th><th /></tr></thead>
+              <tbody>
+                <tr><td><b>Admin</b><div className="small muted">built-in</div></td><td className="small">Everything</td><td className="num">{profiles.filter((p) => p.role === 'admin').length}</td><td className="small muted">fixed</td></tr>
+                <tr><td><b>Teacher</b><div className="small muted">built-in</div></td><td className="small">Their own classes (add more with Access)</td><td className="num">{plainTeachers}</td><td className="small muted">fixed</td></tr>
+                {types.map((t) => (
+                  <tr key={t.key}>
+                    <td><b>{t.name}</b><div className="small muted">{t.builtin ? 'built-in' : 'your own'}{t.financeOnly ? ' · sees only Finance' : ''}</div></td>
+                    <td className="small">{areaNames(t.perms) || <span className="muted">their own classes only</span>}</td>
+                    <td className="num">{usersOf(t.key).length}</td>
+                    <td className="nowrap">
+                      <button className="btn ghost small" onClick={() => { setErr(''); setMsg(''); setEdit({ key: t.key, name: t.name, perms: [...(t.perms || [])], applyAll: true, builtin: t.builtin }); }}>Edit</button>{' '}
+                      {!t.builtin && <button className="btn ghost small danger" disabled={busy} onClick={() => remove(t)}>Delete</button>}
+                    </td>
+                  </tr>
+                ))}
+                <tr><td><b>Parent</b> · <b>Student</b><div className="small muted">built-in</div></td><td className="small">Their own children / their own record</td><td className="num">{profiles.filter((p) => p.role === 'parent' || p.role === 'student').length}</td><td className="small muted">fixed</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {msg && <p className="success">{msg}</p>}{err && <p className="error">{err}</p>}
+          <div className="actions">
+            <button className="btn" onClick={() => { setErr(''); setMsg(''); setEdit({ name: '', perms: ['dashboard'], applyAll: false }); }}>+ Add user type</button>
+            <button className="btn ghost" onClick={onClose}>Close</button>
+          </div>
+        </>
+      ) : (
+        <form onSubmit={save}>
+          <label>Name of the user type<input autoFocus value={edit.name} maxLength={40} placeholder="e.g. Coordinator" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
+          <p className="small muted" style={{ margin: '10px 0 4px' }}>Access — what this type can do for <b>all</b> classes and students:</p>
+          <div className="perm-grid">
+            {AREAS.map(([k, label, hint]) => (
+              <label key={k} className="check-inline perm-item">
+                <input type="checkbox" checked={edit.perms.includes(k)} onChange={(e) => setEdit({ ...edit, perms: e.target.checked ? [...edit.perms, k] : edit.perms.filter((x) => x !== k) })} />
+                <span><b>{label}</b><br /><span className="small muted">{hint}</span></span>
+              </label>
+            ))}
+          </div>
+          {edit.key && usersOf(edit.key).length > 0 && (
+            <label className="check-inline"><input type="checkbox" checked={edit.applyAll} onChange={(e) => setEdit({ ...edit, applyAll: e.target.checked })} /> Also give this access to the {usersOf(edit.key).length} user{usersOf(edit.key).length === 1 ? '' : 's'} who already have this type</label>
+          )}
+          {err && <p className="error">{err}</p>}
+          <div className="actions">
+            <button className="btn" disabled={busy}>{busy ? 'Saving…' : edit.key ? 'Save' : 'Add user type'}</button>
+            <button type="button" className="btn ghost" onClick={() => { setEdit(null); setErr(''); }} disabled={busy}>Back</button>
+          </div>
+        </form>
       )}
     </Modal>
   );

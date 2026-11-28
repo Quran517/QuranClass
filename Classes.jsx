@@ -198,7 +198,7 @@ export default function Classes() {
             )}
             <label>Level<input name="level" defaultValue={editing.level || ''} placeholder="e.g. Beginners / Qaida" /></label>
             <label className="span2">Schedule<input name="schedule" defaultValue={editing.schedule || ''} placeholder="e.g. Every Saturday 4:00–6:00 pm" /></label>
-            <TeacherPicker teachers={teachers.data || []} initial={editing.teacher_id || ''} />
+            <TeacherPicker teachers={(teachers.data || []).filter((t) => t.active !== false || t.id === editing.teacher_id)} initial={editing.teacher_id || ''} />
             {(teachers.data || []).length === 0 && <p className="span2 small muted">No teachers yet. Create teacher logins under Users → Create teacher login.</p>}
             {err && <p className="error span2">{err}</p>}
             {notice && <p className="success span2">{notice}</p>}
