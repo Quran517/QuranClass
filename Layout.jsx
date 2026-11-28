@@ -50,6 +50,16 @@ export default function Layout({ profile, tabs, current, onTab, children }) {
 
   const go = (k) => { onTab(k); setOpen(false); };
 
+  // menu sections fold up so the menu stays short; the section of the open page is always open
+  const [shut, setShut] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem('menu-shut') || '[]')); } catch { return new Set(); } });
+  const toggle = (name) => {
+    const n = new Set(shut); if (n.has(name)) n.delete(name); else n.add(name);
+    setShut(n); try { localStorage.setItem('menu-shut', JSON.stringify([...n])); } catch { /* private window */ }
+  };
+  const curGroup = groups.find(([, keys]) => keys.includes(current));
+  // pages of the same section as tabs above the page (e.g. all Finance pages)
+  const sectionTabs = curGroup && curGroup[0] === 'Finance' && curGroup[1].length > 1 ? curGroup[1] : null;
+
   return (
     <div className={`shell ${open ? 'menu-open' : ''}`}>
       <aside className="sidebar" aria-label="Main menu">
@@ -61,16 +71,21 @@ export default function Layout({ profile, tabs, current, onTab, children }) {
           </div>
         </div>
         <nav className="side-nav">
-          {groups.map(([name, keys]) => (
-            <div key={name} className="side-group">
-              <div className="side-title">{name}</div>
-              {keys.map((k) => (
+          {groups.map(([name, keys]) => {
+            const folded = shut.has(name) && !keys.includes(current) && groups.length > 2;
+            return (
+            <div key={name} className={`side-group ${folded ? 'folded' : ''}`}>
+              <button type="button" className="side-title" aria-expanded={!folded} onClick={() => toggle(name)}>
+                <span>{name}</span><i aria-hidden="true">{folded ? `${keys.length} ▸` : '▾'}</i>
+              </button>
+              {!folded && keys.map((k) => (
                 <button key={k} className={`side-item ${k === current ? 'active' : ''}`} aria-current={k === current ? 'page' : undefined} onClick={() => go(k)}>
                   <span className="side-ico" aria-hidden="true">{ICON[k] || '•'}</span>{label[k]}
                 </button>
               ))}
             </div>
-          ))}
+            );
+          })}
         </nav>
         <div className="side-user">
           <span className="avatar">{initials(profile.full_name || profile.email)}</span>
@@ -101,7 +116,18 @@ export default function Layout({ profile, tabs, current, onTab, children }) {
             </button>
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content">
+          {sectionTabs && (
+            <nav className="section-tabs" aria-label={`${curGroup[0]} pages`}>
+              {sectionTabs.map((k) => (
+                <button key={k} className={k === current ? 'on' : ''} aria-current={k === current ? 'page' : undefined} onClick={() => go(k)}>
+                  <span aria-hidden="true">{ICON[k]}</span> {label[k]}
+                </button>
+              ))}
+            </nav>
+          )}
+          {children}
+        </main>
         <footer className="footer">{settings.school_name} · {settings.academic_year}{settings.contact_phone ? ` · ☎ ${settings.contact_phone}` : ''}</footer>
       </div>
     </div>
