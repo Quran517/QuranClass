@@ -4,6 +4,7 @@ import { useQuery, fetchMyClasses } from './data.js';
 import { roleLabel, can } from './perms.js';
 import UsersReport from './UsersReport.jsx';
 import AttendancePattern from './AttendancePattern.jsx';
+import WeeklySummary from './WeeklySummary.jsx';
 import { today, formatDate, STATUS_LABELS, classDates, ageOf } from './util.js';
 import { getSettings } from './settings.js';
 import { downloadExcel, downloadPdf, saveBlob, makeZip } from './exports.js';
@@ -656,10 +657,11 @@ export default function Reports({ profile }) {
     <>
       <nav className="section-tabs" aria-label="Report type">
         <button className={mode === 'class' ? 'on' : ''} onClick={() => pick('class')}>📊 Class reports &amp; downloads</button>
+        <button className={mode === 'weekly' ? 'on' : ''} onClick={() => pick('weekly')}>📅 Weekly summary — boys &amp; girls</button>
         <button className={mode === 'pattern' ? 'on' : ''} onClick={() => pick('pattern')}>📈 Attendance pattern &amp; analysis</button>
       </nav>
-      {mode === 'pattern'
-        ? (classes.loading ? <div className="spinner" /> : <AttendancePattern classes={classes.data || []} />)
+      {mode === 'pattern' || mode === 'weekly'
+        ? (classes.loading ? <div className="spinner" /> : mode === 'weekly' ? <WeeklySummary classes={classes.data || []} /> : <AttendancePattern classes={classes.data || []} />)
         : <ClassReports profile={profile} />}
     </>
   );

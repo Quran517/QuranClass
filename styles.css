@@ -1045,3 +1045,23 @@ tr.audit-flag td { background: #fdf1ef; } tr.audit-flag td:nth-child(3) { color:
 .att-filter .filters input[type=number] { width: 92px; }
 .quick-flt { align-items: center; margin: 6px 0; }
 .quick-flt .type-chip { cursor: pointer; font: inherit; font-size: .82rem; }
+/* ---- weekly summary: boys & girls ---- */
+.ws-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.ws-card { border-radius: 16px; padding: 14px 16px; display: grid; gap: 4px; }
+.ws-card small { font-weight: 700; font-size: .9rem; }
+.ws-card b { font-size: 2.1rem; line-height: 1.05; }
+.ws-card i { font-style: normal; font-size: .78rem; opacity: .85; }
+.ws-card.boys { background: #e6effc; color: #1f4f9a; } .ws-card.girls { background: #fbe6f0; color: #9a2b62; } .ws-card.total { background: #e7f4ea; color: #1d6b3a; }
+.ws-bar { height: 7px; background: #ffffffaa; border-radius: 9px; overflow: hidden; }
+.ws-bar span { display: block; height: 100%; background: currentColor; opacity: .7; }
+.ws-table th { vertical-align: bottom; }
+.ws-cell b { display: block; } .ws-cell small { color: var(--muted); font-size: .74rem; }
+.ws-mini { display: inline-block; width: 56px; height: 6px; background: #eee6d6; border-radius: 9px; overflow: hidden; vertical-align: middle; }
+.ws-mini span { display: block; height: 100%; background: #23a05a; }
+.ws-chart { display: flex; gap: 14px; align-items: flex-end; height: 170px; overflow-x: auto; padding: 6px 2px; }
+.ws-col { flex: 0 0 52px; height: 100%; display: grid; grid-template-rows: 1fr auto; text-align: center; }
+.ws-bars { display: flex; align-items: flex-end; justify-content: center; gap: 3px; height: 100%; }
+.ws-bars span { width: 12px; border-radius: 4px 4px 0 0; min-height: 2px; }
+.ws-bars .b, .ws-b { background: #3b78d8; } .ws-bars .g, .ws-g { background: #d6559a; } .ws-bars .t, .ws-t { background: #23a05a; }
+.ws-col small { font-size: .7rem; color: var(--muted); }
+.ws-table td, .ws-table th { padding-left: 8px; padding-right: 8px; } .ws-mini { width: 40px; }
