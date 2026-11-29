@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import AutoReminders from './AutoReminders.jsx';
 import { supabase } from './supabase.js';
 import { fetchAllRows, fetchMyClasses } from './data.js';
 import { useSettings } from './settings.js';
@@ -30,7 +31,7 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-export default function Messages({ profile }) {
+function ComposeMessages({ profile }) {
   const settings = useSettings();
   const [classes, setClasses] = useState([]);
   const [students, setStudents] = useState(null);
@@ -282,6 +283,20 @@ export default function Messages({ profile }) {
           </>
         )}
       </section>
+    </>
+  );
+}
+
+export default function Messages({ profile }) {
+  const [mode, setMode] = useState(() => { try { return localStorage.getItem('messages-mode') || 'auto'; } catch { return 'auto'; } });
+  const pick = (m) => { setMode(m); try { localStorage.setItem('messages-mode', m); } catch { /* private window */ } };
+  return (
+    <>
+      <nav className="section-tabs" aria-label="Messages">
+        <button className={mode === 'auto' ? 'on' : ''} onClick={() => pick('auto')}>🔔 Auto reminders</button>
+        <button className={mode === 'compose' ? 'on' : ''} onClick={() => pick('compose')}>✉ Write a message</button>
+      </nav>
+      {mode === 'auto' ? <AutoReminders profile={profile} /> : <ComposeMessages profile={profile} />}
     </>
   );
 }

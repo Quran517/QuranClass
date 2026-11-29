@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { loadReminders } from './AutoReminders.jsx';
 import { supabase } from './supabase.js';
 import { fetchAllRows } from './data.js';
 import { useSettings } from './settings.js';
@@ -52,6 +53,11 @@ export default function Dashboard({ go, profile }) {
   const [d, setD] = useState(null);
   const [updated, setUpdated] = useState(null);
   const activity = useActivity(8);
+  const [rem, setRem] = useState(null);
+  useEffect(() => {
+    if (profile.role !== 'admin' && profile.role !== 'teacher') return;
+    loadReminders(profile).then((r) => setRem(r.items.filter((i) => i.status === 'new').length)).catch(() => {});
+  }, [profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function load() {
     const count = (q) => q.then(({ count: c }) => c || 0);
@@ -142,6 +148,7 @@ export default function Dashboard({ go, profile }) {
       <HomeHero name={name}
         chips={[<><span className="dot" /> Live · {updated?.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</>]}
         actions={<>
+          {rem > 0 && <button className="btn whatsapp" onClick={() => { try { localStorage.setItem('messages-mode', 'auto'); } catch { /* ignore */ } go('messages'); }}>🔔 {rem} reminder{rem === 1 ? '' : 's'} to send</button>}
           <button className="btn" onClick={() => go('attendance')}>📷 Take attendance</button>
           {d.exams && <button className="btn light" onClick={() => go('exams')}>📝 Exams</button>}
           {d.pending > 0 && <button className="btn light" onClick={() => go('admissions')}>📥 {d.pending} new application{d.pending === 1 ? '' : 's'}</button>}

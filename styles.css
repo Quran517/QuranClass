@@ -1076,3 +1076,19 @@ tr.audit-flag td { background: #fdf1ef; } tr.audit-flag td:nth-child(3) { color:
 .ws-sheet tr.pct td { font-weight: 700; color: #1d6b3a; }
 .ws-sheet tr.pct td.low { color: #b3421f; }
 .ws-sheet td.num, .ws-sheet th.num { text-align: right; } .ws-sheet tr.dark th { text-transform: none; letter-spacing: 0; }
+/* ---- auto reminders ---- */
+.rem-banner { display: flex; align-items: center; gap: 14px; background: var(--navy, #1c2f55); color: #fff; border-radius: 16px; padding: 14px 18px; margin-bottom: 14px; flex-wrap: wrap; }
+.rem-banner.calm { background: #1d6b3a; }
+.rem-banner b { font-size: 1.15rem; } .rem-banner .small { opacity: .85; }
+.rem-banner .btn { margin-left: auto; }
+.rem-bell { font-size: 1.4rem; }
+.rem-tiles { margin-top: 0; }
+.rem-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .rem-grid { grid-template-columns: 1fr; } }
+.rem-grid tbody tr { cursor: pointer; }
+tr.rem-sel td { background: #f3f8f4; }
+.rem-msg { background: #e7f4ea; border: 1px solid #cfe7d6; border-radius: 12px; padding: 12px 14px; white-space: pre-line; font-size: .88rem; }
+.rem-set label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.rem-set label:has(textarea) { flex-direction: column; align-items: stretch; }
+.rem-list { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; }
+.fpill.t1 { background: #e7f4ea; color: #1d6b3a; } .fpill.t3 { background: #fff4dc; color: #946200; } .fpill.t5 { background: #fbe1e1; color: #a01e1e; } .fpill.t6 { background: #efe7f8; color: #5b2d91; }

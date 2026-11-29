@@ -7,6 +7,7 @@ import { downloadExcel, downloadPdf } from './exports.js';
 import { useSettings, loadSettings } from './settings.js';
 import Modal from './Modal.jsx';
 import FeeStatement from './FeeStatement.jsx';
+import { reminderCfg, logReminder } from './AutoReminders.jsx';
 import {
   money, cur, round2, monthStart, monthLabel, addMonths, statement, statusOf, STATUS_TEXT, ageBucket,
   fetchMethods, isMissing, NEEDS_SQL, receiptPdf, receiptText,
@@ -185,6 +186,14 @@ function PaymentForm({ student, family, methods, onClose, onSaved }) {
     if (error) { setErr(isMissing(error) ? needsSql(error) : error.message); return; }
     const list = data.map((d) => ({ ...d, student_label: `${kids.find((k) => k.id === d.student_id)?.full_name} (${kids.find((k) => k.id === d.student_id)?.student_code})` }));
     setDone({ list, balanceAfter: round2(due - amt) });
+    // auto reminder: open WhatsApp with the receipt straight away
+    const cfg = reminderCfg();
+    const ph = student.whatsapp || student.guardian_phone;
+    if (cfg.receipt && cfg.receipt_auto && whatsappLink(ph, 'x') && list.length) {
+      const names2 = kids.filter((k) => list.some((d) => d.student_id === k.id)).map((k) => k.full_name).join(', ');
+      const w = window.open(whatsappLink(ph, receiptText({ entries: list, family: f.party, studentNames: names2, balanceAfter: Math.max(0, round2(due - amt)) })), '_blank', 'noopener');
+      if (w !== null) logReminder({ kind: 'receipt', ref: list.map((d) => d.entry_no).sort().join(','), studentId: list[0].student_id, phone: ph });
+    }
     onSaved();
   }
 
@@ -199,7 +208,7 @@ function PaymentForm({ student, family, methods, onClose, onSaved }) {
         <div className="actions">
           <button className="btn" onClick={() => receiptPdf({ entries: done.list, studentNames: names, family: f.party, balanceAfter: Math.max(0, done.balanceAfter) })}>⬇ Receipt PDF</button>
           <button className="btn ghost" onClick={() => receiptPdf({ entries: done.list, studentNames: names, family: f.party, balanceAfter: Math.max(0, done.balanceAfter), print: true })}>🖨 Print receipt</button>
-          {whatsappLink(phone, 'x') && <a className="btn whatsapp" target="_blank" rel="noreferrer" href={whatsappLink(phone, receiptText({ entries: done.list, family: f.party, studentNames: names, balanceAfter: Math.max(0, done.balanceAfter) }))}>WhatsApp receipt</a>}
+          {whatsappLink(phone, 'x') && <a className="btn whatsapp" target="_blank" rel="noreferrer" onClick={() => logReminder({ kind: 'receipt', ref: done.list.map((d) => d.entry_no).sort().join(','), studentId: done.list[0]?.student_id, phone })} href={whatsappLink(phone, receiptText({ entries: done.list, family: f.party, studentNames: names, balanceAfter: Math.max(0, done.balanceAfter) }))}>WhatsApp receipt</a>}
           <button className="btn ghost" onClick={onClose}>Close</button>
         </div>
       </Modal>
