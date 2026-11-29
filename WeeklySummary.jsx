@@ -62,7 +62,8 @@ export default function WeeklySummary({ classes }) {
         const w = weekStart(d);
         if (!weeks.has(w)) weeks.set(w, { w, days: new Set(), boys: z(), girls: z(), other: z(), total: z() });
         weeks.get(w).days.add(d);
-        for (const s of raw.students.filter((x) => x.class_id === c.id && (!x.created_at || x.created_at.slice(0, 10) <= d))) {
+        // every enrolled student of the class is expected on each class day (the total number of students)
+        for (const s of raw.students.filter((x) => x.class_id === c.id)) {
           const st = markOf.get(`${s.id}|${d}`) || 'absent';
           if (st === 'excused') { add(w, g(s), 'excused'); continue; }
           add(w, g(s), 'expected');
@@ -87,7 +88,7 @@ export default function WeeklySummary({ classes }) {
     const wk = (key) => r.list.find((x) => x.w === key);
     const val = (key, g, k = 'present') => wk(key)?.[g][k] ?? '';
     const lines = [['Boys', 'boys'], ['Girls', 'girls'], ...(res.tot.other.expected ? [['Not set', 'other']] : []), ['Total', 'total']]
-      .map(([label, g]) => ({ label, cells: res.list.map((w) => val(w.w, g)), tot: r.tot[g].present, g }));
+      .map(([label, g]) => ({ label, cells: res.list.map((w) => val(w.w, g)), tot: g === 'total' ? r.people.boys + r.people.girls + r.people.other : r.people[g], g }));
     lines.push({ label: '%', cells: res.list.map((w) => (wk(w.w) ? `${pct(wk(w.w).total.present, wk(w.w).total.expected)}%` : '')), tot: `${pct(r.tot.total.present, r.tot.total.expected)}%`, pctRow: true });
     return lines;
   };
@@ -95,8 +96,8 @@ export default function WeeklySummary({ classes }) {
     const out = [];
     blocks.forEach((b, i) => {
       if (i) out.push({});
-      out.push({ Class: b.name.toUpperCase(), ...Object.fromEntries(res.list.map((w) => [`Week ${w.n}`, dm(w.dayList[0])])), Total: '' });
-      for (const l of sheetLines(b.r)) out.push({ Class: l.label, ...Object.fromEntries(res.list.map((w, k) => [`Week ${w.n}`, l.cells[k]])), Total: l.tot });
+      out.push({ Class: b.name.toUpperCase(), ...Object.fromEntries(res.list.map((w) => [`Week ${w.n}`, dm(w.dayList[0])])), 'Total students': '' });
+      for (const l of sheetLines(b.r)) out.push({ Class: l.label, ...Object.fromEntries(res.list.map((w, k) => [`Week ${w.n}`, l.cells[k]])), 'Total students': l.tot });
     });
     return out;
   };
@@ -109,7 +110,14 @@ export default function WeeklySummary({ classes }) {
     ...(showOther ? { 'Gender not set': `${x.other.present} / ${x.other.expected}` } : {}),
     'Total present': x.total.present, 'Total absent': x.total.absent, Excused: x.total.excused, 'Total expected': x.total.expected, 'Total %': `${pct(x.total.present, x.total.expected)}%`,
   });
-  const rows = () => [...res.list.map((x) => rowOf(x, `Week ${x.n}: ${x.label}`)), rowOf({ ...res.tot, dayList: null }, 'TOTAL')];
+  const avgOf = (g) => (res.list.length ? Math.round(res.tot[g].present / res.list.length) : 0);
+  const rows = () => [...res.list.map((x) => rowOf(x, `Week ${x.n}: ${x.label}`)), {
+    Week: `TOTAL (${res.list.length} weeks)`, 'Class days': '',
+    'Boys present': `avg ${avgOf('boys')} of ${res.people.boys} boys`, 'Boys %': `${pct(res.tot.boys.present, res.tot.boys.expected)}%`,
+    'Girls present': `avg ${avgOf('girls')} of ${res.people.girls} girls`, 'Girls %': `${pct(res.tot.girls.present, res.tot.girls.expected)}%`,
+    ...(showOther ? { 'Gender not set': `avg ${avgOf('other')} of ${res.people.other}` } : {}),
+    'Total present': '', 'Total absent': '', Excused: '', 'Total expected': `${res.people.boys + res.people.girls + res.people.other} students`, 'Total %': `${pct(res.tot.total.present, res.tot.total.expected)}%`,
+  }];
   const title = `Weekly attendance summary — ${shown.length === classes.length ? 'all classes' : shown.map(classTag).join(', ')}`;
   const sub = () => `${formatDate(from)} – ${formatDate(to)} · Boys ${pct(res.tot.boys.present, res.tot.boys.expected)}% · Girls ${pct(res.tot.girls.present, res.tot.girls.expected)}% · Total ${pct(res.tot.total.present, res.tot.total.expected)}% · late counts as present, excused not counted`;
 
@@ -120,7 +128,7 @@ export default function WeeklySummary({ classes }) {
         <small>{label}</small>
         <b>{pct(x.present, x.expected)}%</b>
         <span className="ws-bar"><span style={{ width: `${pct(x.present, x.expected)}%` }} /></span>
-        <i>{x.present} present of {x.expected} · {x.absent} absent{x.excused ? ` · ${x.excused} excused` : ''}{n !== undefined ? ` · ${n} students` : ''}</i>
+        <i>{n} students · on average {res.list.length ? Math.round(x.present / res.list.length) : 0} present a week ({res.list.length} weeks)</i>
       </div>
     );
   };
@@ -137,7 +145,7 @@ export default function WeeklySummary({ classes }) {
             <div className="actions">
               <button className="btn ghost small" onClick={() => downloadExcel(`weekly-attendance-${from}-to-${to}.xlsx`, [{ name: 'Weekly sheet', rows: sheetRows() }, { name: 'Week by week', rows: rows() }], { title, subtitle: sub() })}>Excel</button>
               <button className="btn small" onClick={() => downloadPdf(`weekly-attendance-${from}-to-${to}.pdf`, { title, subtitle: sub(), orientation: 'landscape', tables: view === 'sheet'
-                ? blocks.map((b) => ({ heading: b.name, columns: ['', ...res.list.map((w) => `Week ${w.n} · ${dm(w.dayList[0])}`), 'Total'], rows: sheetLines(b.r).map((l) => [l.label, ...l.cells, l.tot]), compact: true }))
+                ? blocks.map((b) => ({ heading: b.name, columns: ['', ...res.list.map((w) => `Week ${w.n} · ${dm(w.dayList[0])}`), 'Total students'], rows: sheetLines(b.r).map((l) => [l.label, ...l.cells, l.tot]), compact: true }))
                 : [{ heading: `${res.list.length} weeks`, columns: Object.keys(rows()[0]), rows: rows().map((r) => Object.values(r)), compact: true }], signatures: ['Class teacher', 'Principal'] })}>⬇ PDF</button>
             </div>
           )}
@@ -166,8 +174,8 @@ export default function WeeklySummary({ classes }) {
                 <div key={b.name} className="table-wrap ws-sheet-wrap">
                   <table className="ws-sheet">
                     <thead>
-                      <tr><th /> {res.list.map((w) => <th key={w.w} className="wk">Week {w.n}</th>)}<th className="wk">Total</th></tr>
-                      <tr className="dark"><th>{b.name}</th>{res.list.map((w) => <th key={w.w} className="num" title={`${w.label} · class: ${w.dayList.map(short).join(', ')}`}>{dm(w.dayList[0])}</th>)}<th className="num">{res.list.length} weeks</th></tr>
+                      <tr><th /> {res.list.map((w) => <th key={w.w} className="wk">Week {w.n}</th>)}<th className="wk">Total students</th></tr>
+                      <tr className="dark"><th>{b.name}</th>{res.list.map((w) => <th key={w.w} className="num" title={`${w.label} · class: ${w.dayList.map(short).join(', ')}`}>{dm(w.dayList[0])}</th>)}<th className="num">(% = average)</th></tr>
                     </thead>
                     <tbody>
                       {sheetLines(b.r).map((l) => (
@@ -212,8 +220,10 @@ export default function WeeklySummary({ classes }) {
                   ))}
                   <tr className="total-row">
                     <td><b>TOTAL</b> <span className="small muted">{res.list.reduce((n, x) => n + x.dayList.length, 0)} class days</span></td>
-                    <Cell x={res.tot.boys} /><Cell x={res.tot.girls} />{showOther && <Cell x={res.tot.other} />}
-                    <td className="num"><b>{res.tot.total.present}</b></td><td className="num"><b>{res.tot.total.absent}</b></td><td className="num"><b>{res.tot.total.excused}</b></td>
+                    {[['boys', 'boys'], ['girls', 'girls'], ...(showOther ? [['other', 'students']] : [])].map(([g, word]) => (
+                      <td key={g} className="num ws-cell"><b className={pct(res.tot[g].present, res.tot[g].expected) < 75 ? 'low' : ''}>{pct(res.tot[g].present, res.tot[g].expected)}%</b><small>avg {avgOf(g)} of {res.people[g]} {word}</small></td>
+                    ))}
+                    <td className="num" colSpan="3"><small className="muted">{res.people.boys + res.people.girls + res.people.other} students · avg {avgOf('total')} present a week</small></td>
                     <td className="num"><b>{pct(res.tot.total.present, res.tot.total.expected)}%</b></td>
                   </tr>
                 </tbody>

@@ -83,7 +83,10 @@ export default function AttendancePattern({ classes }) {
     }
     const markOf = new Map(raw.marks.map((m) => [`${m.student_id}|${m.att_date}`, m.status]));
     const rows = raw.students.map((s) => {
-      const joined = s.created_at ? s.created_at.slice(0, 10) : '';
+      // counted from the day they were added — or from their first mark, if that is earlier (students added after classes began)
+      const first = raw.marks.filter((m) => m.student_id === s.id).reduce((m, x) => (!m || x.att_date < m ? x.att_date : m), '');
+      const added = s.created_at ? s.created_at.slice(0, 10) : '';
+      const joined = first && (!added || first < added) ? first : added;
       const days = (held[s.class_id] || []).filter((d) => !joined || d >= joined);
       const seq = days.map((d) => ({ d, st: markOf.get(`${s.id}|${d}`) || 'none' }));
       const came = (st) => st === 'present' || (st === 'late' && lateAs === 'present');
