@@ -4,7 +4,7 @@ import { supabase } from './supabase.js';
 import { useQuery } from './data.js';
 import { formatDate, today, whatsappLink } from './util.js';
 import { downloadExcel, downloadPdf } from './exports.js';
-import { getSettings } from './settings.js';
+import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
 import { money, cur, round2, monthStart, monthLabel, addMonths, fetchMethods, isMissing, NEEDS_SQL } from './finance.js';
 
@@ -37,6 +37,8 @@ export async function classDaysHeld(month) {
   return { held: list.length, list };
 }
 
+export const payClasses = () => { const v = getSettings()?.reminder_cfg?.pay_classes; return v === undefined || v === null || v === '' ? 4 : Number(v); };
+
 // work out one payslip from the pay settings and the staff attendance of the month
 function calcSlip(x, month, came, excusedN, held, old) {
   const keepAllow = old?.allowances || [];
@@ -48,11 +50,16 @@ function calcSlip(x, month, came, excusedN, held, old) {
   }
   const basic = round2(x.amount);
   const deductions = [...keepDed];
-  if (x.absence_deduct && held > 0) {
-    const missed = Math.max(0, held - came - excusedN);
-    if (missed > 0) deductions.unshift({ label: `Missed ${missed} of ${held} classes`, amount: round2((basic / held) * missed) });
+  // pay is for N classes a month (e.g. 4): each missed class takes off pay ÷ N.
+  // With N = 0 the real number of class days held that month is used.
+  const N = payClasses();
+  const expected = N ? Math.min(N, held) : held;
+  const per = N ? basic / N : held ? basic / held : 0;
+  if (x.absence_deduct && expected > 0) {
+    const missed = Math.max(0, expected - came - excusedN);
+    if (missed > 0) deductions.unshift({ label: `Missed ${missed} of ${expected} classes`, amount: Math.min(basic, round2(per * missed)) });
   }
-  const slip = { pay_type: x.pay_type, classes: came, rate: held ? round2(basic / held) : 0, basic, allowances: keepAllow, deductions };
+  const slip = { pay_type: x.pay_type, classes: came, rate: round2(per), basic, allowances: keepAllow, deductions };
   return { ...slip, net: slipNet(slip) };
 }
 
@@ -107,6 +114,7 @@ export default function StaffPay() {
 }
 
 function PaySetup({ staff, pay }) {
+  useSettings();
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState('');
   const [edits, setEdits] = useState({});
@@ -131,6 +139,21 @@ function PaySetup({ staff, pay }) {
           if (error) setErr(/absence_deduct/.test(error.message) ? '“Reduce for missed classes” needs update-29.sql in Supabase.' : error.message);
           else { setSaved(`Missed classes will now be deducted for ${rows.length} staff on fixed monthly pay. In Payslips press “↻ Recalculate from attendance” for payslips already prepared.`); pay.reload(); }
         }}>Reduce for missed classes — all fixed-pay staff</button>}
+      </div>
+      <div className="pay-rule">
+        <b>Missed classes (fixed monthly pay):</b>
+        <label>Each missed class takes off
+          <select value={payClasses()} onChange={async (e) => {
+            setErr(''); setSaved('');
+            const v = Number(e.target.value);
+            try { await saveSettings({ reminder_cfg: { ...(getSettings().reminder_cfg || {}), pay_classes: v } }); setSaved(v ? `Saved: each missed class = monthly pay ÷ ${v}. Press “↻ Recalculate from attendance” in Payslips for payslips already prepared.` : 'Saved: each missed class = monthly pay ÷ the class days held that month.'); }
+            catch (x) { setErr(/reminder_cfg/.test(x.message || '') ? 'Run update-32.sql in Supabase first, then choose again.' : x.message || String(x)); }
+          }}>
+            {[4, 5, 8, 12].map((n) => <option key={n} value={n}>monthly pay ÷ {n} classes</option>)}
+            <option value={0}>monthly pay ÷ class days held that month</option>
+          </select>
+        </label>
+        <span className="small muted">{payClasses() ? `E.g. SAR 300 ÷ ${payClasses()} = ${money(300 / payClasses())} for each missed class. A month with more class days does not cost more: only up to ${payClasses()} classes are expected.` : 'E.g. 4 class days → 300 ÷ 4; 5 class days → 300 ÷ 5.'}</span>
       </div>
       {err && <p className="error">{err}</p>}{saved && <p className="success">{saved}</p>}
       <div className="table-wrap">
