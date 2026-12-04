@@ -1112,3 +1112,4 @@ tr.rem-sel td { background: #f3f8f4; }
 .holiday-list { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-top: 8px; }
 .holiday-list .filters label { display: flex; flex-direction: column; font-size: .76rem; color: var(--muted); gap: 2px; }
 .holiday-list ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.holiday-btn { background: #e9f3fb; color: #1f4f7a; border: 1px solid #b9d6ee; } .holiday-btn:hover { background: #d8eaf8; }

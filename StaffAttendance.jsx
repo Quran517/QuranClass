@@ -120,7 +120,6 @@ export default function StaffAttendance({ profile }) {
           <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
           <button className={scanning ? 'btn danger' : 'btn'} onClick={() => { unlockSound(); setScanning(!scanning); }}>{scanning ? 'Stop scanner' : 'Scan staff cards'}</button>
         </div>
-        <HolidayBar date={date} admin={profile?.role === 'admin'} />
         {!isClassDay(date, settings.class_days) && !holidayOn(date) && <p className="notice-line small">⚠ {formatDate(date)} is not a class day (class is on {classDaysLabel(settings.class_days)}). <button className="link" onClick={() => setDate(lastClassDay(settings.class_days))}>Go to last class — {formatDate(lastClassDay(settings.class_days))}</button></p>}
         <p className="small scanner-ready"><span className="dot" /> USB / Bluetooth scanner ready — scan a staff card (any keyboard language).</p>
         <form className="filters typed-id" onSubmit={(e) => { e.preventDefault(); unlockSound(); onScan(normalizeScan(typed)); setTyped(''); }}>
@@ -155,6 +154,7 @@ export default function StaffAttendance({ profile }) {
             </div>
           )}
         </div>
+        <HolidayBar date={date} admin={profile?.role === 'admin'} onHoliday={() => setMarks(Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, r.status])))} />
         {err && <p className="error">{err}</p>}
         {msg && <p className="success">{msg}</p>}
         {loading ? <div className="spinner" /> : (

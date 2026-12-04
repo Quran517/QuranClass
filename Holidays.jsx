@@ -12,14 +12,14 @@ async function save(next) {
 }
 
 // Shown under the date on the attendance pages.
-export function HolidayBar({ date, admin }) {
+export function HolidayBar({ date, admin, onHoliday }) {
   useSettings();
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
   const [asking, setAsking] = useState(false);
   const [open, setOpen] = useState(false);
   const h = holidayOn(date);
-  async function add() { setErr(await save([...list().filter((x) => x.date !== date), { date, note: note.trim() || 'Holiday' }])); setAsking(false); setNote(''); }
+  async function add() { const e = await save([...list().filter((x) => x.date !== date), { date, note: note.trim() || 'Holiday' }]); setErr(e); if (!e) onHoliday?.(); setAsking(false); setNote(''); }
   async function remove(d) { setErr(await save(list().filter((x) => x.date !== d))); }
   return (
     <div className="holiday-wrap">
@@ -38,7 +38,7 @@ export function HolidayBar({ date, admin }) {
           </div>
         ) : (
           <div className="holiday-actions">
-            <button className="btn ghost small" onClick={() => setAsking(true)}>🏖 Holiday — no class on this day</button>
+            <button className="btn small holiday-btn" onClick={() => setAsking(true)}>🏖 Mark {formatDate(date)} as holiday</button>
             <button className="link small" onClick={() => setOpen(!open)}>{open ? 'Hide holidays' : `All holidays (${list().length})`}</button>
           </div>
         )
