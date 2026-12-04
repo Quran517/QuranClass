@@ -1,3 +1,4 @@
+import { getSettings } from './settings.js';
 // Today's date in the user's local time zone, as YYYY-MM-DD.
 export function today() {
   return new Date().toLocaleDateString('en-CA');
@@ -14,16 +15,22 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 const iso = (d) => d.toLocaleDateString('en-CA');
 const okDays = (days) => (Array.isArray(days) && days.length ? days.map(Number) : [6]);
 
+// Holidays (Settings → holidays): no class on these dates.
+export function holidayOn(date) {
+  const h = getSettings()?.holidays;
+  return Array.isArray(h) ? h.find((x) => x && x.date === date) || null : null;
+}
+
 export function isClassDay(date, days) {
-  return okDays(days).includes(new Date(date + 'T00:00:00').getDay());
+  return okDays(days).includes(new Date(date + 'T00:00:00').getDay()) && !holidayOn(date);
 }
 
 // Today if it is a class day, otherwise the most recent class day.
 export function lastClassDay(days) {
   const set = okDays(days);
   const d = new Date();
-  for (let i = 0; i < 7; i++) {
-    if (set.includes(d.getDay())) return iso(d);
+  for (let i = 0; i < 60; i++) {
+    if (set.includes(d.getDay()) && !holidayOn(iso(d))) return iso(d);
     d.setDate(d.getDate() - 1);
   }
   return today();
@@ -35,7 +42,7 @@ export function classDates(days, n) {
   const out = [];
   const d = new Date();
   for (let i = 0; i < 400 && out.length < n; i++) {
-    if (set.includes(d.getDay())) out.unshift(iso(d));
+    if (set.includes(d.getDay()) && !holidayOn(iso(d))) out.unshift(iso(d));
     d.setDate(d.getDate() - 1);
   }
   return out;

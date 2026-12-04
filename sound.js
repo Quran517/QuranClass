@@ -44,3 +44,16 @@ export function scanVibrate(kind) {
   if (!navigator.vibrate) return;
   navigator.vibrate(kind === 'ok' ? 80 : kind === 'repeat' ? 40 : [120, 80, 120]);
 }
+
+// Says "Accepted" (or "Already marked" / "Not accepted") out loud — the phone's own voice, no files needed.
+let voiceOn = true;
+export function setVoice(on) { voiceOn = on; }
+export function sayResult(kind) {
+  try {
+    if (!voiceOn || !window.speechSynthesis) return;
+    const u = new SpeechSynthesisUtterance(kind === 'ok' ? 'Accepted' : kind === 'repeat' ? 'Already marked' : 'Not accepted');
+    u.lang = 'en-US'; u.rate = 1.1; u.volume = 1;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  } catch { /* no voice on this device */ }
+}

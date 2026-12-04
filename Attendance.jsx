@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase.js';
 import { useQuery, fetchMyClasses } from './data.js';
-import { today, formatDate, whatsappLink, STATUS_LABELS, classTag, lastClassDay, isClassDay, classDaysLabel } from './util.js';
+import { today, formatDate, whatsappLink, STATUS_LABELS, classTag, lastClassDay, isClassDay, classDaysLabel, holidayOn } from './util.js';
+import { HolidayBar } from './Holidays.jsx';
 import { getSettings, useSettings } from './settings.js';
 import QrScanner from './QrScanner.jsx';
 import MarkAbsent from './MarkAbsent.jsx';
 import { QR_PREFIX } from './StudentQR.jsx';
-import { unlockSound, scanSound, scanVibrate } from './sound.js';
+import { unlockSound, scanSound, scanVibrate, sayResult } from './sound.js';
 import { useHardwareScanner, normalizeScan, useKeyLog } from './scanner.js';
 
 const STATUSES = ['present', 'late', 'absent', 'excused'];
@@ -100,7 +101,7 @@ export default function Attendance({ profile }) {
   }
 
   function signal(kind, text) {
-    if (sound) scanSound(kind);
+    if (sound) { scanSound(kind); sayResult(kind); }
     scanVibrate(kind);
     setFeed((f) => [{ ok: kind !== 'error', kind, text, at: Date.now() }, ...f].slice(0, 8));
   }
@@ -129,13 +130,16 @@ export default function Attendance({ profile }) {
       return;
     }
     if (error && /mark_attendance_scan/.test(error.message)) {
-      // Database update 7 not installed yet: fall back to QR-only scanning.
-      const token = value.startsWith(QR_PREFIX) ? value.slice(QR_PREFIX.length) : value;
+      // Older database: find the student from the barcode (QC number / admission no.) and mark by their QR token
+      let token = value.startsWith(QR_PREFIX) ? value.slice(QR_PREFIX.length) : value;
+      let cls = classId;
       if (!/^[0-9a-f-]{36}$/i.test(token)) {
-        signal('error', 'Only the QR code works until update-7.sql is run in Supabase.');
-        return;
+        const code = value.toUpperCase();
+        const { data: st } = await supabase.from('students').select('qr_token, class_id').or(`student_code.eq.${code},admission_no.eq.${value}`).limit(1);
+        if (!st?.[0]?.qr_token) { signal('error', `${value} — no student with this ID`); return; }
+        token = st[0].qr_token; cls = cls || st[0].class_id;
       }
-      ({ data, error } = await supabase.rpc('mark_attendance_qr', { p_token: token, p_class: classId, p_date: date }));
+      ({ data, error } = await supabase.rpc('mark_attendance_qr', { p_token: token, p_class: cls, p_date: date }));
     }
     if (error) {
       const m = error.message.match(/NO_CLASS\|([^|]+)\|([^|]*)\|(.*)$/);
@@ -201,7 +205,8 @@ export default function Attendance({ profile }) {
             {scanning ? 'Stop scanner' : 'Scan cards'}
           </button>
         </div>
-        {!isClassDay(date, settings.class_days) && <p className="notice-line small">⚠ {formatDate(date)} is not a class day (class is on {classDaysLabel(settings.class_days)}). <button className="link" onClick={() => setDate(lastClassDay(settings.class_days))}>Go to last class — {formatDate(lastClassDay(settings.class_days))}</button></p>}
+        <HolidayBar date={date} admin={profile?.role === 'admin'} />
+        {!isClassDay(date, settings.class_days) && !holidayOn(date) && <p className="notice-line small">⚠ {formatDate(date)} is not a class day (class is on {classDaysLabel(settings.class_days)}). <button className="link" onClick={() => setDate(lastClassDay(settings.class_days))}>Go to last class — {formatDate(lastClassDay(settings.class_days))}</button></p>}
         {auto ? <p className="small muted">Automatic mode: each scanned student is marked present in <b>their own class and group</b>.</p> : klass?.schedule && <p className="small muted">{klass.schedule}</p>}
 
         <div className="scanner-row">
@@ -217,7 +222,7 @@ export default function Attendance({ profile }) {
 
         {(scanning || feed.length > 0) && (
           <div className={scanning ? 'scan-area' : ''}>
-            {scanning && <QrScanner onScan={(t) => onScan(t)} />}
+            {scanning && <QrScanner onScan={(t) => onScan(t)} result={feed[0]} />}
             <ul className="feed">
               {feed.map((f, i) => (
                 <li key={f.at} className={`${f.kind === 'repeat' ? 'repeat' : f.ok ? 'ok' : 'bad'}${i === 0 ? ' latest' : ''}`}>

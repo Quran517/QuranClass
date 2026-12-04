@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase.js';
 import { fetchAllRows } from './data.js';
-import { today, formatDate, classTag } from './util.js';
+import { today, formatDate, classTag, holidayOn } from './util.js';
 import { getSettings } from './settings.js';
 import { downloadExcel, downloadPdf } from './exports.js';
 
@@ -57,7 +57,7 @@ export default function WeeklySummary({ classes }) {
     const add = (w, grp, k) => { weeks.get(w)[grp][k] += 1; weeks.get(w).total[k] += 1; };
     for (const c of subset) {
       // a class day counts only when the class was held (somebody was marked) — holidays are skipped
-      const held = [...new Set(raw.marks.filter((m) => m.class_id === c.id).map((m) => m.att_date))].sort();
+      const held = [...new Set(raw.marks.filter((m) => m.class_id === c.id).map((m) => m.att_date))].filter((d) => !holidayOn(d)).sort();
       for (const d of held) {
         const w = weekStart(d);
         if (!weeks.has(w)) weeks.set(w, { w, days: new Set(), boys: z(), girls: z(), other: z(), total: z() });

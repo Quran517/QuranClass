@@ -2,7 +2,7 @@ import { needsSql } from './finance.js';
 import { useState } from 'react';
 import { supabase } from './supabase.js';
 import { useQuery } from './data.js';
-import { formatDate, today, whatsappLink } from './util.js';
+import { formatDate, today, whatsappLink, isClassDay } from './util.js';
 import { downloadExcel, downloadPdf } from './exports.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
@@ -14,7 +14,7 @@ export function classDaysIn(month) {
   const d = new Date(month + 'T00:00:00'); const m = d.getMonth();
   const now = new Date(); const last = (d.getFullYear() === now.getFullYear() && m === now.getMonth()) ? now.getDate() : 31;
   let n = 0;
-  for (; d.getMonth() === m && d.getDate() <= last; d.setDate(d.getDate() + 1)) if (days.includes(d.getDay())) n++;
+  for (; d.getMonth() === m && d.getDate() <= last; d.setDate(d.getDate() + 1)) if (isClassDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, days)) n++;
   return n;
 }
 
@@ -25,7 +25,7 @@ export async function classDaysHeld(month) {
   const d = new Date(month + 'T00:00:00'); const m = d.getMonth();
   for (; d.getMonth() === m; d.setDate(d.getDate() + 1)) {
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (days.includes(d.getDay()) && iso <= today()) all.push(iso);
+    if (isClassDay(iso, days) && iso <= today()) all.push(iso); // holidays are left out
   }
   if (!all.length) return { held: 0, list: [] };
   const [a, b] = await Promise.all([

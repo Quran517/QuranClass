@@ -194,7 +194,7 @@ export default function App() {
     settings: <Settings />,
     messages: <Messages profile={profile} />,
     team: <Team profile={profile} />,
-    staffatt: <StaffAttendance />,
+    staffatt: <StaffAttendance profile={profile} />,
     progress: <Progress profile={profile} />,
     exams: <Exams profile={profile} />,
     certificates: <Certificates profile={profile} />,

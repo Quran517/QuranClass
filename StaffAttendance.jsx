@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase.js';
 import { fetchAllRows } from './data.js';
-import { today, formatDate, lastClassDay, isClassDay, classDaysLabel, classDates } from './util.js';
+import { today, formatDate, lastClassDay, isClassDay, classDaysLabel, classDates, holidayOn } from './util.js';
+import { HolidayBar } from './Holidays.jsx';
 import { getSettings, useSettings } from './settings.js';
 import { downloadExcel } from './exports.js';
 import { roleLabel } from './perms.js';
-import { unlockSound, scanSound, scanVibrate } from './sound.js';
+import { unlockSound, scanSound, scanVibrate, sayResult } from './sound.js';
 import QrScanner from './QrScanner.jsx';
 import { useHardwareScanner, normalizeScan } from './scanner.js';
 
 const STATUSES = [['present', 'Present'], ['late', 'Late'], ['absent', 'Absent'], ['leave', 'Leave']];
 const time = (ts) => (ts ? new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
 
-export default function StaffAttendance() {
+export default function StaffAttendance({ profile }) {
   const settings = useSettings();
   const [date, setDate] = useState(() => lastClassDay(getSettings().class_days));
   const [staff, setStaff] = useState([]);
@@ -76,7 +77,7 @@ export default function StaffAttendance() {
     if (!v) return;
     const { data, error } = await supabase.rpc('mark_staff_scan', { p_value: v, p_date: date });
     const kind = error ? 'error' : data.already ? 'repeat' : 'ok';
-    scanSound(kind); scanVibrate(kind);
+    scanSound(kind); scanVibrate(kind); sayResult(kind);
     setFeed((f) => [{ at: Date.now(), kind, text: error ? error.message : `${data.full_name} (${data.staff_code}) — ${data.already ? 'already present' : 'present'}` }, ...f].slice(0, 6));
     if (!error) load();
   }
@@ -119,7 +120,8 @@ export default function StaffAttendance() {
           <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} aria-label="Date" />
           <button className={scanning ? 'btn danger' : 'btn'} onClick={() => { unlockSound(); setScanning(!scanning); }}>{scanning ? 'Stop scanner' : 'Scan staff cards'}</button>
         </div>
-        {!isClassDay(date, settings.class_days) && <p className="notice-line small">⚠ {formatDate(date)} is not a class day (class is on {classDaysLabel(settings.class_days)}). <button className="link" onClick={() => setDate(lastClassDay(settings.class_days))}>Go to last class — {formatDate(lastClassDay(settings.class_days))}</button></p>}
+        <HolidayBar date={date} admin={profile?.role === 'admin'} />
+        {!isClassDay(date, settings.class_days) && !holidayOn(date) && <p className="notice-line small">⚠ {formatDate(date)} is not a class day (class is on {classDaysLabel(settings.class_days)}). <button className="link" onClick={() => setDate(lastClassDay(settings.class_days))}>Go to last class — {formatDate(lastClassDay(settings.class_days))}</button></p>}
         <p className="small scanner-ready"><span className="dot" /> USB / Bluetooth scanner ready — scan a staff card (any keyboard language).</p>
         <form className="filters typed-id" onSubmit={(e) => { e.preventDefault(); unlockSound(); onScan(normalizeScan(typed)); setTyped(''); }}>
           <input data-scan="" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type or scan teacher ID (e.g. TC1002) and press Enter" aria-label="Staff ID" />
@@ -127,7 +129,7 @@ export default function StaffAttendance() {
         </form>
         {(scanning || feed.length > 0) && (
           <div className={scanning ? 'scan-area' : ''}>
-            {scanning && <QrScanner onScan={onScan} />}
+            {scanning && <QrScanner onScan={onScan} result={feed[0]} />}
             <ul className="feed">
               {feed.map((f, i) => <li key={f.at} className={`${f.kind === 'repeat' ? 'repeat' : f.kind === 'ok' ? 'ok' : 'bad'}${i === 0 ? ' latest' : ''}`}>{f.kind === 'error' ? '✕' : '✓'} {f.text}</li>)}
               {feed.length === 0 && <li className="muted">Scan the barcode on a teacher's ID card.</li>}
@@ -146,7 +148,7 @@ export default function StaffAttendance() {
       <section className="card">
         <div className="row-between">
           <h2>{formatDate(date)}</h2>
-          {!loading && staff.some((p) => !marks[p.id]) && (
+          {!loading && !holidayOn(date) && staff.some((p) => !marks[p.id]) && (
             <div className="actions">
               <button className="btn small ghost" onClick={() => setMarks({ ...Object.fromEntries(staff.filter((p) => !marks[p.id]).map((p) => [p.id, 'present'])), ...marks })}>Mark rest present</button>
               <button className="btn small ghost" onClick={() => setMarks({ ...Object.fromEntries(staff.filter((p) => !marks[p.id]).map((p) => [p.id, 'absent'])), ...marks })}>Mark rest absent ({staff.filter((p) => !marks[p.id]).length})</button>

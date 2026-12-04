@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './supabase.js';
 import { fetchAllRows, fetchMyClasses } from './data.js';
-import { today, formatDate, classTag, whatsappLink } from './util.js';
+import { today, formatDate, classTag, whatsappLink, holidayOn } from './util.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 import { money, round2, statement, receiptText } from './finance.js';
 
@@ -67,7 +67,7 @@ export async function loadReminders(profile) {
   if (cfg.absent || cfg.stopped) {
     const mark = new Map(marks.map((m) => [`${m.student_id}|${m.att_date}`, m.status]));
     const heldOf = {};
-    for (const c of classes) heldOf[c.id] = [...new Set(marks.filter((m) => m.class_id === c.id).map((m) => m.att_date))].sort();
+    for (const c of classes) heldOf[c.id] = [...new Set(marks.filter((m) => m.class_id === c.id).map((m) => m.att_date))].filter((d) => !holidayOn(d)).sort();
     for (const s of students) {
       const held = heldOf[s.class_id] || [];
       if (!held.length) continue;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 // Camera scanner for the student QR code and the barcode on ID cards.
 // Calls onScan(text) for each new code read.
-export default function QrScanner({ onScan }) {
+export default function QrScanner({ onScan, result }) {
   const boxId = useRef('qr-reader-' + Math.random().toString(36).slice(2)).current;
   const scanner = useRef(null);
   const last = useRef({ text: '', at: 0 });
@@ -32,11 +32,8 @@ export default function QrScanner({ onScan }) {
         };
         const config = {
           fps: 15,
-          // Large scan area: 80% of the camera view, so small codes on cards are found.
-          qrbox: (w, h) => {
-            const side = Math.floor(Math.min(w, h) * 0.8);
-            return { width: Math.max(side, 150), height: Math.max(Math.floor(side * 0.75), 120) };
-          },
+          // Large, wide scan area (90% of the view) so both the square QR code and the long barcode fit.
+          qrbox: (w, h) => ({ width: Math.max(Math.floor(w * 0.9), 160), height: Math.max(Math.floor(Math.min(h * 0.6, w * 0.7)), 120) }),
           videoConstraints: {
             facingMode: 'environment',
             width: { ideal: 1280 },
@@ -68,9 +65,26 @@ export default function QrScanner({ onScan }) {
     };
   }, [boxId]);
 
+  // big ✓ ACCEPTED / ✗ NOT ACCEPTED on the camera for 1.8 s after each scan
+  const [flash, setFlash] = useState(null);
+  useEffect(() => {
+    if (!result?.at || Date.now() - result.at > 3000) return undefined;
+    setFlash(result);
+    const t = setTimeout(() => setFlash(null), 1800);
+    return () => clearTimeout(t);
+  }, [result?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="scanner">
-      <div id={boxId} className="scanner-view" />
+      <div className="scanner-box">
+        <div id={boxId} className="scanner-view" />
+        {flash && (
+          <div className={`scan-flash ${flash.kind === 'ok' ? 'ok' : flash.kind === 'repeat' ? 'repeat' : 'bad'}`}>
+            <b>{flash.kind === 'ok' ? '✓ ACCEPTED' : flash.kind === 'repeat' ? '✓ ALREADY MARKED' : '✗ NOT ACCEPTED'}</b>
+            <span>{String(flash.text || '').split(' — ')[0]}</span>
+          </div>
+        )}
+      </div>
       {ready && <p className="small muted scan-tip">Hold the card 15–25 cm away, in good light. The QR code or the barcode both work.</p>}
       {err && <p className="error">{err}</p>}
     </div>
