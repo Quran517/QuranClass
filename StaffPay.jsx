@@ -18,6 +18,44 @@ export function classDaysIn(month) {
   return n;
 }
 
+// class days actually held in a month: class days (Settings) up to today, leaving out
+// holidays — days when nobody (no student and no staff) was marked at all
+export async function classDaysHeld(month) {
+  const all = []; const days = getSettings().class_days || [6];
+  const d = new Date(month + 'T00:00:00'); const m = d.getMonth();
+  for (; d.getMonth() === m; d.setDate(d.getDate() + 1)) {
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (days.includes(d.getDay()) && iso <= today()) all.push(iso);
+  }
+  if (!all.length) return { held: 0, list: [] };
+  const [a, b] = await Promise.all([
+    supabase.from('attendance').select('att_date').gte('att_date', all[0]).lte('att_date', all[all.length - 1]).limit(5000),
+    supabase.from('staff_attendance').select('att_date').gte('att_date', all[0]).lte('att_date', all[all.length - 1]).limit(5000),
+  ]);
+  const marked = new Set([...(a.data || []), ...(b.data || [])].map((r) => r.att_date));
+  const list = marked.size ? all.filter((x) => marked.has(x)) : all; // nothing readable → every class day counts
+  return { held: list.length, list };
+}
+
+// work out one payslip from the pay settings and the staff attendance of the month
+function calcSlip(x, month, came, excusedN, held, old) {
+  const keepAllow = old?.allowances || [];
+  const keepDed = (old?.deductions || []).filter((d) => !/^Missed \d+ of \d+ class/.test(d.label));
+  if (x.pay_type === 'per_class') {
+    const basic = round2(came * Number(x.amount));
+    const slip = { pay_type: x.pay_type, classes: came, rate: x.amount, basic, allowances: keepAllow, deductions: keepDed };
+    return { ...slip, net: slipNet(slip) };
+  }
+  const basic = round2(x.amount);
+  const deductions = [...keepDed];
+  if (x.absence_deduct && held > 0) {
+    const missed = Math.max(0, held - came - excusedN);
+    if (missed > 0) deductions.unshift({ label: `Missed ${missed} of ${held} classes`, amount: round2((basic / held) * missed) });
+  }
+  const slip = { pay_type: x.pay_type, classes: came, rate: held ? round2(basic / held) : 0, basic, allowances: keepAllow, deductions };
+  return { ...slip, net: slipNet(slip) };
+}
+
 const TYPE = { monthly: 'Fixed monthly', per_class: 'Per class taught', volunteer: 'Volunteer (no pay)' };
 const sumList = (l) => round2((l || []).reduce((n, x) => n + Number(x.amount || 0), 0));
 export const slipNet = (s) => round2(Number(s.basic || 0) + sumList(s.allowances) - sumList(s.deductions));
@@ -84,7 +122,16 @@ function PaySetup({ staff, pay }) {
   }
   return (
     <section className="card">
-      <h3>Pay settings</h3>
+      <div className="row-between">
+        <h3>Pay settings</h3>
+        {(pay.data || []).some((x) => x.pay_type === 'monthly' && !x.absence_deduct) && <button className="btn small" onClick={async () => {
+          setErr(''); setSaved('');
+          const rows = (pay.data || []).filter((x) => x.pay_type === 'monthly' && !x.absence_deduct).map((x) => ({ profile_id: x.profile_id, pay_type: x.pay_type, amount: x.amount, note: x.note || null, absence_deduct: true }));
+          const { error } = await supabase.from('staff_pay').upsert(rows);
+          if (error) setErr(/absence_deduct/.test(error.message) ? '“Reduce for missed classes” needs update-29.sql in Supabase.' : error.message);
+          else { setSaved(`Missed classes will now be deducted for ${rows.length} staff on fixed monthly pay. In Payslips press “↻ Recalculate from attendance” for payslips already prepared.`); pay.reload(); }
+        }}>Reduce for missed classes — all fixed-pay staff</button>}
+      </div>
       {err && <p className="error">{err}</p>}{saved && <p className="success">{saved}</p>}
       <div className="table-wrap">
         <table className="table">
@@ -118,31 +165,41 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   const payable = pay.filter((x) => x.pay_type !== 'volunteer' && staff.some((p) => p.id === x.profile_id));
   const missing = payable.filter((x) => !list.some((s) => s.profile_id === x.profile_id));
 
+  async function attendanceOf() {
+    const { data: taught, error } = await supabase.rpc('fin_classes_taught', { p_month: month });
+    if (error) throw error;
+    const { held, list: heldDays } = await classDaysHeld(month);
+    return { days: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.days])), excused: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.excused || 0])), held, heldDays };
+  }
   async function prepare() {
     setErr(''); setMsg(''); setBusy(true);
-    const { data: taught, error: e1 } = await supabase.rpc('fin_classes_taught', { p_month: month });
-    if (e1) { setBusy(false); setErr(isMissing(e1) ? needsSql(e1) : e1.message); return; }
-    const days = Object.fromEntries((taught || []).map((t) => [t.profile_id, t.days]));
-    const excused = Object.fromEntries((taught || []).map((t) => [t.profile_id, t.excused || 0]));
-    const held = classDaysIn(month);
-    const rows = missing.map((x) => {
-      const came = days[x.profile_id] || 0;
-      if (x.pay_type === 'per_class') {
-        const basic = round2(came * Number(x.amount));
-        return { profile_id: x.profile_id, month, pay_type: x.pay_type, classes: came, rate: x.amount, basic, net: basic, allowances: [], deductions: [] };
-      }
-      const basic = round2(x.amount);
-      const deductions = [];
-      if (x.absence_deduct && held > 0) {
-        const missed = Math.max(0, held - came - (excused[x.profile_id] || 0));
-        if (missed > 0) deductions.push({ label: `Missed ${missed} of ${held} classes`, amount: round2((basic / held) * missed) });
-      }
-      const slip = { profile_id: x.profile_id, month, pay_type: x.pay_type, classes: came, rate: held ? round2(basic / held) : 0, basic, allowances: [], deductions };
-      return { ...slip, net: slipNet(slip) };
-    });
-    const { error } = rows.length ? await supabase.from('payslips').insert(rows) : { error: null };
+    try {
+      const at = await attendanceOf();
+      const rows = missing.map((x) => ({ profile_id: x.profile_id, month, ...calcSlip(x, month, at.days[x.profile_id] || 0, at.excused[x.profile_id] || 0, at.held) }));
+      const { error } = rows.length ? await supabase.from('payslips').insert(rows) : { error: null };
+      if (error) throw error;
+      setMsg(`${rows.length} payslip${rows.length === 1 ? '' : 's'} prepared for ${monthLabel(month)} — ${at.held} class day${at.held === 1 ? '' : 's'} held.`); slips.reload();
+    } catch (e) { setErr(isMissing(e) ? needsSql(e) : e.message || String(e)); }
     setBusy(false);
-    if (error) setErr(error.message); else { setMsg(`${rows.length} payslip${rows.length === 1 ? '' : 's'} prepared for ${monthLabel(month)}.`); slips.reload(); }
+  }
+  // unpaid payslips: count the staff attendance again (e.g. after marking absences or ticking "Reduce for missed classes")
+  async function recalc() {
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      const at = await attendanceOf();
+      let changed = 0;
+      for (const sl of list.filter((x) => x.status === 'draft')) {
+        const x = pay.find((p) => p.profile_id === sl.profile_id);
+        if (!x || x.pay_type === 'volunteer') continue;
+        const n = calcSlip(x, month, at.days[sl.profile_id] || 0, at.excused[sl.profile_id] || 0, at.held, sl);
+        if (Number(n.net) === Number(sl.net) && Number(n.classes) === Number(sl.classes) && JSON.stringify(n.deductions) === JSON.stringify(sl.deductions || [])) continue;
+        const { error } = await supabase.from('payslips').update(n).eq('id', sl.id);
+        if (error) throw error;
+        changed++;
+      }
+      setMsg(`Checked with the staff attendance (${at.held} class day${at.held === 1 ? '' : 's'} held in ${monthLabel(month)}): ${changed} payslip${changed === 1 ? '' : 's'} updated.`); slips.reload();
+    } catch (e) { setErr(isMissing(e) ? needsSql(e) : e.message || String(e)); }
+    setBusy(false);
   }
   async function cancel(s) {
     if (!window.confirm(`Cancel payslip ${s.slip_no} for ${staffName(person(s.profile_id))}?`)) return;
@@ -160,10 +217,13 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
         <div className="filters">
           <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>
           <button className="btn" disabled={busy || !missing.length} onClick={prepare}>{busy ? 'Preparing…' : missing.length ? `Prepare ${missing.length} payslip${missing.length === 1 ? '' : 's'}` : 'All payslips prepared'}</button>
+          <button className="btn ghost" disabled={busy || !list.some((x) => x.status === 'draft')} onClick={recalc} title="Count the staff attendance again for the unpaid payslips">↻ Recalculate from attendance</button>
           <button className="btn ghost small" disabled={!list.length} onClick={() => downloadExcel(`staff-payments-${month.slice(0, 7)}.xlsx`, [{ name: 'Payslips', rows: xrows() }], { title: `Staff payments — ${monthLabel(month)}`, subtitle: `Total ${money(total)} · Paid ${money(paid)}` })}>Excel</button>
           <button className="btn ghost small" disabled={!list.length} onClick={() => downloadPdf(`staff-payments-${month.slice(0, 7)}.pdf`, { title: `Staff payments — ${monthLabel(month)}`, subtitle: `Total ${money(total)}   ·   Paid ${money(paid)}   ·   To pay ${money(round2(total - paid))}`, tables: [{ heading: 'Payslips', columns: Object.keys(xrows()[0]), rows: xrows().map((r) => Object.values(r).map((v) => (typeof v === 'number' ? money(v, false) : v))), compact: true }], signatures: ['Prepared by', 'Approved by'] })}>PDF</button>
         </div>
         {!payable.length && <p className="notice-inline small">First set each teacher's pay in the <b>Pay settings</b> tab.</p>}
+        {pay.some((x) => x.pay_type === 'monthly' && !x.absence_deduct && staff.some((p) => p.id === x.profile_id)) && <p className="notice-inline small">Absences are <b>not deducted</b> for {pay.filter((x) => x.pay_type === 'monthly' && !x.absence_deduct && staff.some((p) => p.id === x.profile_id)).length} staff on fixed monthly pay. To deduct them, tick <b>Reduce for missed classes</b> in <b>Pay settings</b>, then press <b>↻ Recalculate from attendance</b>.</p>}
+        <p className="small muted">Absences come from <b>Staff Attendance</b>: present / late = attended, excused = not deducted, absent or not marked on a class day = missed. Holidays (days nobody was marked) are not counted.</p>
         <p className="small"><b>Total {money(total)}</b> · <b className="up">Paid {money(paid)}</b> · <b className="dn">To pay {money(round2(total - paid))}</b></p>
         {msg && <p className="success">{msg}</p>}{err && <p className="error">{err}</p>}
         {list.length > 0 && (
@@ -175,7 +235,8 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
                   <tr key={s.id}>
                     <td className="nowrap">{s.slip_no}</td>
                     <td><b>{staffName(person(s.profile_id))}</b> <span className="small muted">{person(s.profile_id)?.staff_code}</span></td>
-                    <td className="small">{TYPE[s.pay_type]}{s.pay_type === 'per_class' ? ` · ${s.classes} × ${money(s.rate, false)}` : (s.deductions || []).some((d) => /^Missed/.test(d.label)) ? ` · attended ${s.classes}` : ''}</td>
+                    <td className="small">{TYPE[s.pay_type]}{s.pay_type === 'per_class' ? ` · ${s.classes} × ${money(s.rate, false)}` : ''}
+                      {s.pay_type === 'monthly' && <div className={(s.deductions || []).some((d) => /^Missed/.test(d.label)) ? 'small dn' : 'small muted'}>{(s.deductions || []).find((d) => /^Missed/.test(d.label))?.label || (pay.find((p) => p.profile_id === s.profile_id)?.absence_deduct ? `attended all · ${s.classes} classes` : 'absences not deducted')}</div>}</td>
                     <td className="num">{money(s.basic, false)}</td><td className="num up">{money(sumList(s.allowances), false)}</td><td className="num dn">{money(sumList(s.deductions), false)}</td>
                     <td className="num"><b>{money(s.net, false)}</b></td>
                     <td>{s.status === 'paid' ? <span className="fpill ok">Paid {formatDate(s.paid_on)}</span> : <span className="fpill part">Not paid</span>}</td>
