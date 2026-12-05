@@ -221,7 +221,10 @@ export async function downloadPdf(filename, { title, subtitle, tables, orientati
           if (img) doc.addImage(img, 'PNG', c.cell.x + 4, c.cell.y + (c.cell.height - QS) / 2, QS, QS);
         },
       } : {}),
-      styles: { fontSize: fs, cellPadding: pad },
+      ...(t.rowHeight ? { bodyStyles: { minCellHeight: t.rowHeight, valign: 'middle' } } : {}),
+      ...(t.widths ? { columnStyles: { ...fixed, ...Object.fromEntries(Object.entries(t.widths).map(([k, w]) => [k, { cellWidth: w }])) } } : {}),
+      ...(t.grid ? { theme: 'grid', styles: { fontSize: fs, cellPadding: pad, lineColor: [200, 205, 215], lineWidth: 0.5 } } : {}),
+      styles: { fontSize: fs, cellPadding: pad, ...(t.grid ? { lineColor: [200, 205, 215], lineWidth: 0.5 } : {}) },
       headStyles: { fillColor: navy },
       alternateRowStyles: { fillColor: [244, 247, 252] },
       margin: { left: 40, right: 40 },

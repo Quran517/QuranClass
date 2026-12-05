@@ -251,7 +251,18 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   }
   const total = round2(list.reduce((n, s) => n + Number(s.net), 0));
   const paid = round2(list.filter((s) => s.status === 'paid').reduce((n, s) => n + Number(s.net), 0));
-  const xrows = () => list.map((s) => ({ 'Payslip': s.slip_no, Staff: staffName(person(s.profile_id)), 'Staff ID': person(s.profile_id)?.staff_code || '', 'Pay type': TYPE[s.pay_type], Classes: s.pay_type === 'per_class' ? s.classes : '', Basic: Number(s.basic), Allowances: sumList(s.allowances), Deductions: sumList(s.deductions), Net: Number(s.net), Status: s.status === 'paid' ? 'Paid' : 'Not paid', 'Paid on': s.paid_on ? formatDate(s.paid_on) : '', Method: s.method || '' }));
+  const xrows = () => list.map((s) => ({ 'Payslip': s.slip_no, Staff: staffName(person(s.profile_id)), 'Staff ID': person(s.profile_id)?.staff_code || '', 'Pay type': TYPE[s.pay_type], Classes: s.pay_type === 'per_class' ? s.classes : '', Basic: Number(s.basic), Allowances: sumList(s.allowances), Deductions: sumList(s.deductions), 'Deduction details': (s.deductions || []).map((d) => d.label).join('; '), Net: Number(s.net), Status: s.status === 'paid' ? 'Paid' : 'Not paid', 'Paid on': s.paid_on ? formatDate(s.paid_on) : '', Method: s.method || '', 'Received — signature & date': '' }));
+  // the payroll sheet: every staff member signs that they received their net pay
+  const sheetPdf = () => {
+    const rows = list.map((s, i) => [String(i + 1), s.slip_no, staffName(person(s.profile_id)), person(s.profile_id)?.staff_code || '', money(s.basic, false), money(sumList(s.allowances), false), money(sumList(s.deductions), false) + ((s.deductions || []).find((d) => /^Missed/.test(d.label)) ? `\n${(s.deductions || []).find((d) => /^Missed/.test(d.label)).label}` : ''), money(s.net, false), s.status === 'paid' ? `Paid ${s.paid_on ? formatDate(s.paid_on) : ''}` : 'Not paid', '', '']);
+    rows.push(['', '', 'TOTAL', '', money(list.reduce((n, s) => n + Number(s.basic), 0), false), money(list.reduce((n, s) => n + sumList(s.allowances), 0), false), money(list.reduce((n, s) => n + sumList(s.deductions), 0), false), money(total, false), '', '', '']);
+    return downloadPdf(`staff-payments-${month.slice(0, 7)}.pdf`, {
+      title: `Staff payments — ${monthLabel(month)}`, orientation: 'landscape',
+      subtitle: `Total net pay ${money(total)}   ·   Paid ${money(paid)}   ·   To pay ${money(round2(total - paid))}`,
+      tables: [{ heading: `Payroll sheet — ${list.length} staff (${cur()})`, columns: ['#', 'Payslip', 'Staff', 'Staff ID', 'Basic', '+ Allow.', '- Deduct.', 'NET PAY', 'Status', 'Received — signature', 'Date'], rows, rowHeight: 30, grid: true, widths: { 9: 130, 10: 60 } }],
+      signatures: ['Prepared by — Treasurer', 'Checked by', 'Approved — Principal / Admin'],
+    });
+  };
   const wa = (s) => { const p = person(s.profile_id); return whatsappLink(p?.phone, `Assalamu Alaikum ${staffName(p)},\n\nYour payslip ${s.slip_no} for ${monthLabel(s.month)}: net pay ${money(s.net)}${s.status === 'paid' ? `, paid on ${formatDate(s.paid_on)} (${s.method || ''})` : ''}.\n\nJazakAllahu khairan,\n${getSettings().school_name}`); };
 
   return (
@@ -262,7 +273,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
           <button className="btn" disabled={busy || !missing.length} onClick={prepare}>{busy ? 'Preparing…' : missing.length ? `Prepare ${missing.length} payslip${missing.length === 1 ? '' : 's'}` : 'All payslips prepared'}</button>
           <button className="btn ghost" disabled={busy || !list.some((x) => x.status === 'draft')} onClick={recalc} title="Count the staff attendance again for the unpaid payslips">↻ Recalculate from attendance</button>
           <button className="btn ghost small" disabled={!list.length} onClick={() => downloadExcel(`staff-payments-${month.slice(0, 7)}.xlsx`, [{ name: 'Payslips', rows: xrows() }], { title: `Staff payments — ${monthLabel(month)}`, subtitle: `Total ${money(total)} · Paid ${money(paid)}` })}>Excel</button>
-          <button className="btn ghost small" disabled={!list.length} onClick={() => downloadPdf(`staff-payments-${month.slice(0, 7)}.pdf`, { title: `Staff payments — ${monthLabel(month)}`, subtitle: `Total ${money(total)}   ·   Paid ${money(paid)}   ·   To pay ${money(round2(total - paid))}`, tables: [{ heading: 'Payslips', columns: Object.keys(xrows()[0]), rows: xrows().map((r) => Object.values(r).map((v) => (typeof v === 'number' ? money(v, false) : v))), compact: true }], signatures: ['Prepared by', 'Approved by'] })}>PDF</button>
+          <button className="btn ghost small" disabled={!list.length} onClick={sheetPdf}>PDF — payroll sheet with signatures</button>
         </div>
         {!payable.length && <p className="notice-inline small">First set each teacher's pay in the <b>Pay settings</b> tab.</p>}
         {pay.some((x) => x.pay_type === 'monthly' && !x.absence_deduct && staff.some((p) => p.id === x.profile_id)) && <p className="notice-inline small">Absences are <b>not deducted</b> for {pay.filter((x) => x.pay_type === 'monthly' && !x.absence_deduct && staff.some((p) => p.id === x.profile_id)).length} staff on fixed monthly pay. To deduct them, tick <b>Reduce for missed classes</b> in <b>Pay settings</b>, then press <b>↻ Recalculate from attendance</b>.</p>}
