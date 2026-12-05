@@ -6,6 +6,7 @@ import { formatDate, today, whatsappLink, isClassDay } from './util.js';
 import { downloadExcel, downloadPdf } from './exports.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
+import { roleLabel } from './perms.js';
 import { money, cur, round2, monthStart, monthLabel, addMonths, fetchMethods, isMissing, NEEDS_SQL } from './finance.js';
 
 // class days in a month (from Settings → class days); for the current month, only days up to today
@@ -68,12 +69,21 @@ const sumList = (l) => round2((l || []).reduce((n, x) => n + Number(x.amount || 
 export const slipNet = (s) => round2(Number(s.basic || 0) + sumList(s.allowances) - sumList(s.deductions));
 const staffName = (p) => (p ? p.full_name || p.email : '');
 
+// 1250.5 → "one thousand two hundred fifty and 50/100"
+function inWords(n) {
+  const ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+  const w = (x) => (x < 20 ? ones[x] : x < 100 ? tens[Math.floor(x / 10)] + (x % 10 ? '-' + ones[x % 10] : '') : x < 1000 ? ones[Math.floor(x / 100)] + ' hundred' + (x % 100 ? ' ' + w(x % 100) : '') : x < 1e6 ? w(Math.floor(x / 1000)) + ' thousand' + (x % 1000 ? ' ' + w(x % 1000) : '') : String(x));
+  const whole = Math.floor(Math.abs(n)); const cents = Math.round((Math.abs(n) - whole) * 100);
+  return w(whole) + (cents ? ` and ${cents}/100` : '');
+}
+
 export async function payslipPdf(s, person) {
   const st = getSettings();
   const rows = [
     ['Basic pay', s.pay_type === 'per_class' ? `${s.classes} classes × ${money(s.rate, false)}` : TYPE[s.pay_type] || '', money(s.basic, false)],
     ...(s.allowances || []).map((a) => ['Allowance', a.label, money(a.amount, false)]),
-    ...(s.deductions || []).map((d) => ['Deduction', d.label, '−' + money(d.amount, false)]),
+    ...(s.deductions || []).map((d) => ['Deduction', d.label, '-' + money(d.amount, false)]),
   ];
   await downloadPdf(`payslip-${s.slip_no}-${(person?.full_name || 'staff').replace(/[^\w]+/g, '-').toLowerCase()}.pdf`, {
     title: `Payslip ${s.slip_no} — ${monthLabel(s.month)}`,
@@ -82,9 +92,10 @@ export async function payslipPdf(s, person) {
     tables: [
       { heading: 'Staff member', columns: ['Name', 'Staff ID', 'Phone', 'Pay type'], rows: [[staffName(person), person?.staff_code || '', person?.phone || '', TYPE[s.pay_type] || s.pay_type]], compact: true },
       { heading: 'Pay', columns: ['Item', 'Details', `Amount (${cur()})`], rows, compact: true },
-      { heading: 'Net pay', columns: ['Net pay', 'Status', 'Paid on', 'Method'], rows: [[money(s.net), s.status === 'paid' ? 'Paid' : s.status === 'draft' ? 'Not paid yet' : 'Cancelled', s.paid_on ? formatDate(s.paid_on) : '—', s.method || '—']], compact: true },
+      { heading: 'Net pay', columns: ['Basic pay', '+ Allowances', '- Deductions', 'NET PAY', 'Status', 'Paid on', 'Method'], rows: [[money(s.basic, false), money((s.allowances || []).reduce((n, a) => n + Number(a.amount || 0), 0), false), money((s.deductions || []).reduce((n, d) => n + Number(d.amount || 0), 0), false), money(s.net), s.status === 'paid' ? 'Paid' : s.status === 'draft' ? 'Not paid yet' : 'Cancelled', s.paid_on ? formatDate(s.paid_on) : '—', s.method || '—']], compact: true },
+      { heading: 'Received by the staff member', columns: ['Acknowledgement'], rows: [[`I, ${staffName(person) || '________________'}, received the net pay of ${money(s.net)} (${cur()} ${inWords(Number(s.net))} only) for ${monthLabel(s.month)} in full.`]], compact: true },
     ],
-    signatures: ['Staff signature', 'Treasurer / Admin'],
+    signatures: ['Received by — staff signature & date', 'Paid by — Treasurer', 'Approved — Principal / Admin'],
   });
 }
 
@@ -185,7 +196,10 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   const months = Array.from({ length: 15 }, (_, i) => addMonths(monthStart(), i - 12));
   const list = (slips.data || []).filter((s) => s.status !== 'cancelled');
   const person = (id) => staff.find((p) => p.id === id);
-  const payable = pay.filter((x) => x.pay_type !== 'volunteer' && staff.some((p) => p.id === x.profile_id));
+  // volunteers get no payslip: pay type "Volunteer", or a user type named "Volunteer…"
+  const isVol = (x) => x.pay_type === 'volunteer' || /volunteer/i.test(roleLabel(person(x.profile_id) || {}));
+  const payable = pay.filter((x) => !isVol(x) && staff.some((p) => p.id === x.profile_id));
+  const volDrafts = list.filter((sl) => sl.status === 'draft' && (() => { const x = pay.find((p) => p.profile_id === sl.profile_id); return !x || isVol(x); })());
   const missing = payable.filter((x) => !list.some((s) => s.profile_id === x.profile_id));
 
   async function attendanceOf() {
@@ -211,9 +225,15 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
     try {
       const at = await attendanceOf();
       let changed = 0;
-      for (const sl of list.filter((x) => x.status === 'draft')) {
+      // payslips of volunteers (or staff with no pay settings) are cancelled — volunteers are not paid
+      for (const sl of volDrafts) {
+        const { error } = await supabase.from('payslips').update({ status: 'cancelled', note: 'Volunteer — no pay' }).eq('id', sl.id);
+        if (error) throw error;
+        changed++;
+      }
+      for (const sl of list.filter((x) => x.status === 'draft' && !volDrafts.includes(x))) {
         const x = pay.find((p) => p.profile_id === sl.profile_id);
-        if (!x || x.pay_type === 'volunteer') continue;
+        if (!x) continue;
         const n = calcSlip(x, month, at.days[sl.profile_id] || 0, at.excused[sl.profile_id] || 0, at.held, sl);
         if (Number(n.net) === Number(sl.net) && Number(n.classes) === Number(sl.classes) && JSON.stringify(n.deductions) === JSON.stringify(sl.deductions || [])) continue;
         const { error } = await supabase.from('payslips').update(n).eq('id', sl.id);
@@ -264,7 +284,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
                     <td className="num"><b>{money(s.net, false)}</b></td>
                     <td>{s.status === 'paid' ? <span className="fpill ok">Paid {formatDate(s.paid_on)}</span> : <span className="fpill part">Not paid</span>}</td>
                     <td className="acts">
-                      {s.status === 'draft' && <><button className="btn small" onClick={() => setPaying(s)}>Pay</button>{' '}<button className="btn ghost small" onClick={() => setEdit({ ...s })}>Edit</button>{' '}</>}
+                      {s.status === 'draft' && <><button className="btn small" onClick={() => setPaying(s)}>Pay {money(s.net, false)}</button>{' '}<button className="btn ghost small" onClick={() => setEdit({ ...s })}>Edit</button>{' '}</>}
                       <button className="btn ghost small" onClick={() => payslipPdf(s, person(s.profile_id))}>⬇ Payslip</button>{' '}
                       {wa(s) && <a className="btn whatsapp small" target="_blank" rel="noreferrer" href={wa(s)}>WhatsApp</a>}{' '}
                       {s.status === 'draft' && <button className="link small" onClick={() => cancel(s)}>cancel</button>}
@@ -275,7 +295,8 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
             </table>
           </div>
         )}
-        {pay.filter((x) => x.pay_type === 'volunteer').length > 0 && <p className="small muted">Volunteers (no payslip): {pay.filter((x) => x.pay_type === 'volunteer').map((x) => staffName(person(x.profile_id))).filter(Boolean).join(', ')}</p>}
+        {pay.filter(isVol).length > 0 && <p className="small muted">Volunteers (no payslip): {pay.filter(isVol).map((x) => staffName(person(x.profile_id))).filter(Boolean).join(', ')}</p>}
+        {volDrafts.length > 0 && <p className="notice-inline small">{volDrafts.length} unpaid payslip{volDrafts.length === 1 ? ' belongs' : 's belong'} to a volunteer (or someone with no pay settings): {volDrafts.map((sl) => staffName(person(sl.profile_id))).join(', ')}. Press <b>↻ Recalculate from attendance</b> to remove {volDrafts.length === 1 ? 'it' : 'them'}.</p>}
       </section>
       {edit && <SlipEdit slip={edit} who={staffName(person(edit.profile_id))} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); slips.reload(); }} />}
       {paying && <PaySlip slip={paying} who={staffName(person(paying.profile_id))} methods={methods} onClose={() => setPaying(null)} onSaved={(no) => { setPaying(null); setMsg(`Paid — added to expenses as ${no}.`); slips.reload(); }} />}
