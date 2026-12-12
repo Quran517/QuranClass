@@ -28,7 +28,7 @@ export const PRINCIPAL_PERMS = ['dashboard', 'students', 'attendance', 'progress
 export const ASSISTANT_PERMS = ['dashboard', 'admissions', 'students', 'classes', 'attendance', 'progress', 'exams', 'staffatt', 'reports', 'idcards', 'messages', 'team', 'activity'];
 
 export const ACCOUNTANT_PERMS = ['finance'];
-export const FINANCE_TABS = [['finance', 'Income & expenses'], ['fees', 'Fees & collection'], ['staffpay', 'Staff payments'], ['budget', 'Budget'], ['finreports', 'Finance reports']];
+export const FINANCE_TABS = [['finance', 'Income & expenses'], ['fees', 'Fees & collection'], ['staffpay', 'Staff payments'], ['budget', 'Budget'], ['assets', 'Assets'], ['finreports', 'Finance reports']];
 
 export const isAdmin = (profile) => profile?.role === 'admin';
 

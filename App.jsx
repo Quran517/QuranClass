@@ -29,6 +29,7 @@ import Fees from './Fees.jsx';
 import StaffPay from './StaffPay.jsx';
 import Budget from './Budget.jsx';
 import FinReports from './FinReports.jsx';
+import Assets from './Assets.jsx';
 
 const TABS = {
   student: [
@@ -205,6 +206,7 @@ export default function App() {
     staffpay: <StaffPay profile={profile} />,
     budget: <Budget profile={profile} />,
     finreports: <FinReports profile={profile} />,
+    assets: <Assets profile={profile} />,
   };
 
   return (
