@@ -269,7 +269,7 @@ export function EntryForm({ kind, cats, methods, isClosed, preset = {}, onClose,
             </select>
           </label>
         )}
-        <label className="span2">Details<input value={f.details} onChange={set('details')} placeholder={kind === 'income' ? 'e.g. November fee, donation for prizes' : 'e.g. Classroom rent — November'} /></label>
+        <label className="span2">Details<input value={f.details} onChange={set('details')} placeholder={kind === 'income' ? 'e.g. November fee, contribution for prizes' : 'e.g. Classroom rent — November'} /></label>
         <div className="span2 field">
           <span className="field-label">Attachments — photo of the bill / receipt / bank slip (optional)</span>
           <input type="file" accept="image/*,application/pdf" multiple onChange={addFiles} />

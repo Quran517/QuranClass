@@ -68,7 +68,7 @@ create table if not exists public.fin_categories (
   unique (kind, name)
 );
 insert into public.fin_categories (kind, name, sort) values
-  ('income', 'Student fees', 1), ('income', 'Admission / registration fees', 2), ('income', 'Donations / sadaqah', 3),
+  ('income', 'Student fees', 1), ('income', 'Admission / registration fees', 2), ('income', 'Contributions', 3),
   ('income', 'Books & uniform sales', 4), ('income', 'Other income', 9),
   ('expense', 'Teacher payments', 1), ('expense', 'Hall / room rent', 2), ('expense', 'Books & Qurans', 3),
   ('expense', 'Printing & ID cards', 4), ('expense', 'Prizes & events', 5), ('expense', 'Refreshments', 6),

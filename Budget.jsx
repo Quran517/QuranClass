@@ -117,7 +117,7 @@ function FeeCalculator({ year, rows, val }) {
       <p className="small muted">Works out how much each student should pay so the year's planned expenses are covered. Brother / sister discounts and free places lower the total collected — add a little extra % to cover them.</p>
       <div className="form-grid">
         <label>Planned expenses for {year}<input value={money(expenses)} readOnly /></label>
-        <label>Other planned income (donations etc.)<input value={money(other)} readOnly /></label>
+        <label>Other planned income (contributions etc.)<input value={money(other)} readOnly /></label>
         <label>Enrolled students<input type="number" min="1" value={students} placeholder={String(count.data ?? '')} onChange={(e) => setStudents(e.target.value)} /></label>
         <label>Months of classes in the year<input type="number" min="1" max="12" value={months} onChange={(e) => setMonths(e.target.value)} /></label>
         <label>Extra % (for discounts & unpaid fees)<input type="number" min="0" max="100" value={extra} onChange={(e) => setExtra(e.target.value)} /></label>
