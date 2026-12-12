@@ -96,7 +96,7 @@ export default function Students() {
         </select>
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="approved">Enrolled</option>
-          <option value="inactive">Inactive</option>
+          <option value="inactive">Inactive / discontinued</option>
           <option value="rejected">Rejected</option>
           <option value="">All</option>
         </select>
@@ -197,7 +197,7 @@ function AdminStudentForm({ student, classes, groups = [], counts = {}, teacherO
               <select value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="approved">Enrolled (approved)</option>
                 <option value="pending">Pending</option>
-                <option value="inactive">Inactive</option>
+                <option value="inactive">Inactive / discontinued</option>
                 <option value="rejected">Rejected</option>
               </select>
             </label>

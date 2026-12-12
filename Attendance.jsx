@@ -135,8 +135,9 @@ export default function Attendance({ profile }) {
       let cls = classId;
       if (!/^[0-9a-f-]{36}$/i.test(token)) {
         const code = value.toUpperCase();
-        const { data: st } = await supabase.from('students').select('qr_token, class_id').or(`student_code.eq.${code},admission_no.eq.${value}`).limit(1);
+        const { data: st } = await supabase.from('students').select('qr_token, class_id, status, full_name').or(`student_code.eq.${code},admission_no.eq.${value}`).limit(1);
         if (!st?.[0]?.qr_token) { signal('error', `${value} — no student with this ID`); return; }
+        if (st[0].status !== 'approved') { signal('error', `${st[0].full_name} (${code}) — discontinued / not active. Not taken in attendance.`); return; }
         token = st[0].qr_token; cls = cls || st[0].class_id;
       }
       ({ data, error } = await supabase.rpc('mark_attendance_qr', { p_token: token, p_class: cls, p_date: date }));
@@ -148,7 +149,9 @@ export default function Attendance({ profile }) {
         scanVibrate('error');
         setFeed((f) => [{ ok: false, kind: 'noclass', text: m[3], value, at: Date.now() }, ...f].slice(0, 8));
       } else {
-        signal('error', error.message.replace(/^.*?ERROR:\s*/, ''));
+        // discontinued / inactive students are not taken in attendance
+        const msg0 = error.message.replace(/^.*?ERROR:\s*/, '');
+        signal('error', /is not an approved student/.test(msg0) ? msg0.replace(/is not an approved student yet\.?/, '— discontinued / not active. Not taken in attendance.') : msg0);
       }
       return;
     }
