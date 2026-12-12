@@ -285,7 +285,18 @@ export function EntryForm({ kind, cats, methods, isClosed, preset = {}, onClose,
   );
 }
 
+// change the date of a receipt / voucher (and of the payslip it paid). Kept in the audit trail.
+export async function changeEntryDate(entryId, newDate, payslipId) {
+  const { data: closed } = await supabase.from('fin_closed').select('month').eq('month', monthStart(new Date(newDate + 'T00:00:00')));
+  if (closed?.length) throw new Error('That month is closed. Ask the admin to reopen it first.');
+  const { error } = await supabase.from('fin_entries').update({ entry_date: newDate }).eq('id', entryId);
+  if (error) throw error;
+  if (payslipId) await supabase.from('payslips').update({ paid_on: newDate }).eq('id', payslipId);
+}
+
 export function EntryDetail({ entry: e, isClosed, onClose, onChanged }) {
+  const [newDate, setNewDate] = useState(e.entry_date);
+  const [dateMsg, setDateMsg] = useState('');
   const [reason, setReason] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -319,6 +330,22 @@ export function EntryDetail({ entry: e, isClosed, onClose, onChanged }) {
       {(files.data || []).length === 0 && <p className="small muted">No attachments.</p>}
       {(files.data || []).map((x) => <div key={x.id}><button className="link" onClick={() => openFile(x.id)}>📎 {x.name}</button> <span className="small muted">{Math.round((x.size || 0) / 1024)} KB</span></div>)}
       {e.status === 'active' && <label className="small">Add attachment <input type="file" accept="image/*,application/pdf" multiple onChange={attach} disabled={adding} /></label>}
+      {e.status === 'active' && !locked && (
+        <div className="date-box">
+          <h3>Change the {e.kind === 'income' ? 'payment' : 'payment'} date</h3>
+          <div className="filters">
+            <input type="date" value={newDate} max={today()} onChange={(x) => setNewDate(x.target.value)} aria-label="New date" />
+            <button className="btn small" disabled={busy || !newDate || newDate === e.entry_date} onClick={async () => {
+              setErr(''); setDateMsg(''); setBusy(true);
+              try { await changeEntryDate(e.id, newDate, e.payslip_id); setDateMsg(`Date changed to ${formatDate(newDate)}.`); onChanged(); }
+              catch (x) { setErr(x.message || String(x)); }
+              setBusy(false);
+            }}>Save new date</button>
+          </div>
+          <p className="small muted">For a date entered wrongly. The receipt number and amount stay the same; the change is kept in the audit trail.{e.payslip_id ? ' The payslip gets the same paid date.' : ''}</p>
+          {dateMsg && <p className="success">{dateMsg}</p>}
+        </div>
+      )}
       {e.status === 'active' && !locked && (
         <div className="cancel-box">
           <h3>Cancel this entry</h3>

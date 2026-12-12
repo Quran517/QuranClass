@@ -7,6 +7,7 @@ import { downloadExcel, downloadPdf } from './exports.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
 import { roleLabel } from './perms.js';
+import { changeEntryDate } from './Finance.jsx';
 import { money, cur, round2, monthStart, monthLabel, addMonths, fetchMethods, isMissing, NEEDS_SQL } from './finance.js';
 
 // class days in a month (from Settings → class days); for the current month, only days up to today
@@ -193,6 +194,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState(null);
   const [paying, setPaying] = useState(null);
+  const [redate, setRedate] = useState(null); // { s, d }
   const months = Array.from({ length: 15 }, (_, i) => addMonths(monthStart(), i - 12));
   const list = (slips.data || []).filter((s) => s.status !== 'cancelled');
   const person = (id) => staff.find((p) => p.id === id);
@@ -299,6 +301,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
                       <button className="btn ghost small" onClick={() => payslipPdf(s, person(s.profile_id))}>⬇ Payslip</button>{' '}
                       {wa(s) && <a className="btn whatsapp small" target="_blank" rel="noreferrer" href={wa(s)}>WhatsApp</a>}{' '}
                       {s.status === 'draft' && <button className="link small" onClick={() => cancel(s)}>cancel</button>}
+                      {s.status === 'paid' && <button className="link small" onClick={() => setRedate({ s, d: s.paid_on })}>📅 change date</button>}
                     </td>
                   </tr>
                 ))}
@@ -310,6 +313,23 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
         {volDrafts.length > 0 && <p className="notice-inline small">{volDrafts.length} unpaid payslip{volDrafts.length === 1 ? ' belongs' : 's belong'} to a volunteer (or someone with no pay settings): {volDrafts.map((sl) => staffName(person(sl.profile_id))).join(', ')}. Press <b>↻ Recalculate from attendance</b> to remove {volDrafts.length === 1 ? 'it' : 'them'}.</p>}
       </section>
       {edit && <SlipEdit slip={edit} who={staffName(person(edit.profile_id))} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); slips.reload(); }} />}
+      {redate && (
+        <Modal title={`Change payment date — ${redate.s.slip_no}`} onClose={() => setRedate(null)}>
+          <p className="small muted">Paid to {staffName(person(redate.s.profile_id))} · {money(redate.s.net)}. The payment voucher in Expenses gets the same date; the change is kept in the audit trail.</p>
+          <div className="filters">
+            <input type="date" value={redate.d || ''} max={today()} onChange={(e) => setRedate({ ...redate, d: e.target.value })} aria-label="Paid on" />
+            <button className="btn" disabled={busy || !redate.d || redate.d === redate.s.paid_on} onClick={async () => {
+              setErr(''); setBusy(true);
+              try {
+                if (redate.s.entry_id) await changeEntryDate(redate.s.entry_id, redate.d, redate.s.id);
+                else { const { error } = await supabase.from('payslips').update({ paid_on: redate.d }).eq('id', redate.s.id); if (error) throw error; }
+                setMsg(`${redate.s.slip_no}: payment date changed to ${formatDate(redate.d)}.`); setRedate(null); slips.reload();
+              } catch (e) { setErr(e.message || String(e)); setRedate(null); }
+              setBusy(false);
+            }}>Save new date</button>
+          </div>
+        </Modal>
+      )}
       {paying && <PaySlip slip={paying} who={staffName(person(paying.profile_id))} methods={methods} onClose={() => setPaying(null)} onSaved={(no) => { setPaying(null); setMsg(`Paid — added to expenses as ${no}.`); slips.reload(); }} />}
     </>
   );
