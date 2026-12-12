@@ -39,8 +39,11 @@ export default function StaffAttendance({ profile }) {
     const e = e1 || e2;
     if (e) setErr(/staff_attendance/.test(e.message) ? 'Staff attendance is not installed yet. Run update-11.sql in Supabase → SQL Editor.' : e.message);
     const byId = Object.fromEntries((at || []).map((r) => [r.profile_id, r]));
-    setAllStaff(st || []);
-    setStaff((st || []).filter((p) => p.active !== false || byId[p.id])); // deactivated staff leave the list (unless already marked that day)
+    // only teachers and the principal need staff attendance — not the admin, admin assistants or the accountant
+    const needed = (p) => p.role === 'teacher' && !['assistant', 'accountant'].includes(p.staff_title);
+    const list = (st || []).filter((p) => needed(p) || byId[p.id]);
+    setAllStaff(list);
+    setStaff(list.filter((p) => p.active !== false || byId[p.id])); // deactivated staff leave the list (unless already marked that day)
     setRows(byId);
     setMarks(Object.fromEntries(Object.entries(byId).map(([k, r]) => [k, r.status])));
     setLoading(false);
