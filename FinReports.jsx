@@ -95,10 +95,16 @@ function IncomeStatement({ from, to, period }) {
   if (q.error) return <Err e={q.error} />;
   if (q.loading) return <div className="spinner" />;
   const by = (kind) => { const m = {}; for (const e of q.data.filter((x) => x.kind === kind)) { const k = e.fin_categories?.name || 'Other'; m[k] = round2((m[k] || 0) + Number(e.amount)); } return Object.entries(m).sort((a, b) => b[1] - a[1]); };
-  const inc = by('income'), exp = by('expense');
+  const inc = by('income');
+  // items bought for the class are assets, not running costs — shown apart, below the result
+  const isAsset = (k) => /^Assets bought/i.test(k);
+  const allExp = by('expense');
+  const exp = allExp.filter(([k]) => !isAsset(k)), assets = allExp.filter(([k]) => isAsset(k));
+  const ta = round2(assets.reduce((n, [, v]) => n + v, 0));
   const ti = round2(inc.reduce((n, [, v]) => n + v, 0)), te = round2(exp.reduce((n, [, v]) => n + v, 0));
   const rows = [...inc.map(([k, v]) => ({ Section: 'Income', Category: k, Amount: v })), { Section: '', Category: 'Total income', Amount: ti },
-    ...exp.map(([k, v]) => ({ Section: 'Expenses', Category: k, Amount: v })), { Section: '', Category: 'Total expenses', Amount: te }, { Section: '', Category: ti - te >= 0 ? 'SURPLUS (income − expenses)' : 'DEFICIT (income − expenses)', Amount: round2(ti - te) }];
+    ...exp.map(([k, v]) => ({ Section: 'Expenses', Category: k, Amount: v })), { Section: '', Category: 'Total expenses', Amount: te }, { Section: '', Category: ti - te >= 0 ? 'SURPLUS (income − expenses)' : 'DEFICIT (income − expenses)', Amount: round2(ti - te) },
+    ...(ta ? [...assets.map(([k, v]) => ({ Section: 'Assets bought', Category: k, Amount: v })), { Section: '', Category: 'Cash left after buying assets', Amount: round2(ti - te - ta) }] : [])];
   return (
     <section className="card">
       <div className="row-between"><h3>Income & expense statement — {period}</h3>
@@ -107,7 +113,7 @@ function IncomeStatement({ from, to, period }) {
           <button className="btn small" onClick={() => downloadPdf(`income-expense-statement-${from}-to-${to}.pdf`, { title: 'Income & expense statement', subtitle: `Period: ${period}`, orientation: 'portrait', tables: [
             { heading: 'Income', columns: ['Category', `Amount (${cur()})`], rows: [...inc.map(([k, v]) => [k, money(v, false)]), ['Total income', money(ti, false)]], compact: true },
             { heading: 'Expenses', columns: ['Category', `Amount (${cur()})`], rows: [...exp.map(([k, v]) => [k, money(v, false)]), ['Total expenses', money(te, false)]], compact: true },
-            { heading: 'Result', columns: ['', `Amount (${cur()})`], rows: [['Total income', money(ti, false)], ['Total expenses', money(te, false)], [ti - te >= 0 ? 'Surplus' : 'Deficit', money(round2(ti - te), false)]], compact: true },
+            { heading: 'Result', columns: ['', `Amount (${cur()})`], rows: [['Total income', money(ti, false)], ['Total expenses', money(te, false)], [ti - te >= 0 ? 'Surplus' : 'Deficit', money(round2(ti - te), false)], ...(ta ? [['Assets bought (see Assets register)', money(ta, false)], ['Cash left after buying assets', money(round2(ti - te - ta), false)]] : [])], compact: true },
           ], signatures: ['Treasurer', 'Principal / Admin'] })}>⬇ PDF</button>
         </div>
       </div>
@@ -116,6 +122,7 @@ function IncomeStatement({ from, to, period }) {
         <div><h4 className="dn">Expenses</h4><table className="table small-table"><tbody>{exp.map(([k, v]) => <tr key={k}><td>{k}</td><td className="num">{money(v, false)}</td></tr>)}<tr className="total-row"><td><b>Total expenses</b></td><td className="num"><b>{money(te)}</b></td></tr></tbody></table></div>
       </div>
       <p className="result-line">{ti - te >= 0 ? 'Surplus' : 'Deficit'}: <b className={ti - te >= 0 ? 'up' : 'dn'}>{money(round2(ti - te))}</b></p>
+      {ta > 0 && <p className="small">Assets bought in this period (kept as assets, not running expenses): <b>{money(ta)}</b> · Cash left after buying assets: <b className={ti - te - ta >= 0 ? 'up' : 'dn'}>{money(round2(ti - te - ta))}</b></p>}
     </section>
   );
 }
