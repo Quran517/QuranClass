@@ -2,7 +2,7 @@ import { needsSql } from './finance.js';
 import { useState } from 'react';
 import { supabase } from './supabase.js';
 import { useQuery } from './data.js';
-import { formatDate, today, whatsappLink, isClassDay } from './util.js';
+import { formatDate, today, whatsappLink, isClassDay, holidayOn, holidayDeducts } from './util.js';
 import { downloadExcel, downloadPdf } from './exports.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
@@ -23,21 +23,24 @@ export function classDaysIn(month) {
 // class days actually held in a month: class days (Settings) up to today, leaving out
 // holidays — days when nobody (no student and no staff) was marked at all
 export async function classDaysHeld(month) {
-  const all = []; const days = getSettings().class_days || [6];
+  const all = []; const hols = []; const days = getSettings().class_days || [6];
   const d = new Date(month + 'T00:00:00'); const m = d.getMonth();
   for (; d.getMonth() === m; d.setDate(d.getDate() + 1)) {
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (isClassDay(iso, days) && iso <= today()) all.push(iso); // holidays are left out
+    if (iso > today()) continue;
+    if (isClassDay(iso, days)) all.push(iso); // holidays are left out here …
+    else if (holidayOn(iso) && (days.length ? days : [6]).includes(d.getDay())) hols.push(iso); // … and counted here
   }
-  if (!all.length) return { held: 0, list: [] };
+  if (!all.length) return { held: 0, list: [], holidays: hols.length };
   const [a, b] = await Promise.all([
     supabase.from('attendance').select('att_date').gte('att_date', all[0]).lte('att_date', all[all.length - 1]).limit(5000),
     supabase.from('staff_attendance').select('att_date').gte('att_date', all[0]).lte('att_date', all[all.length - 1]).limit(5000),
   ]);
   const marked = new Set([...(a.data || []), ...(b.data || [])].map((r) => r.att_date));
   const list = marked.size ? all.filter((x) => marked.has(x)) : all; // nothing readable → every class day counts
-  return { held: list.length, list };
+  return { held: list.length, list, holidays: hols.length };
 }
+
 
 export const payClasses = () => { const v = getSettings()?.reminder_cfg?.pay_classes; return v === undefined || v === null || v === '' ? 4 : Number(v); };
 
@@ -45,9 +48,9 @@ export const payClasses = () => { const v = getSettings()?.reminder_cfg?.pay_cla
 // admin, admin assistants and the accountant have no staff attendance — never deduct for them
 const needsAttendance = (p) => !p || (p.role === 'teacher' && !['assistant', 'accountant'].includes(p.staff_title));
 
-function calcSlip(x, month, came, excusedN, held, old, noAtt = false) {
+function calcSlip(x, month, came, excusedN, held, old, noAtt = false, holidays = 0) {
   const keepAllow = old?.allowances || [];
-  const keepDed = (old?.deductions || []).filter((d) => !/^Missed \d+ of \d+ class/.test(d.label));
+  const keepDed = (old?.deductions || []).filter((d) => !/^Missed \d+ of \d+ class/.test(d.label) && !/^Holiday/.test(d.label));
   if (x.pay_type === 'per_class') {
     const basic = round2(came * Number(x.amount));
     const slip = { pay_type: x.pay_type, classes: came, rate: x.amount, basic, allowances: keepAllow, deductions: keepDed };
@@ -58,11 +61,18 @@ function calcSlip(x, month, came, excusedN, held, old, noAtt = false) {
   // pay is for N classes a month (e.g. 4): each missed class takes off pay ÷ N.
   // With N = 0 the real number of class days held that month is used.
   const N = payClasses();
+  const hol = holidayDeducts() ? holidays : 0;
   const expected = N ? Math.min(N, held) : held;
-  const per = N ? basic / N : held ? basic / held : 0;
-  if (x.absence_deduct && !noAtt && expected > 0) {
-    const missed = Math.max(0, expected - came - excusedN);
+  const per = N ? basic / N : held + hol ? basic / (held + hol) : 0;
+  if (x.absence_deduct && !noAtt) {
+    // holidays: no class, so no pay for those classes (only up to the N classes a month)
+    const holClasses = N ? Math.min(hol, Math.max(0, N - held)) : hol;
+    if (holClasses > 0) deductions.unshift({ label: `Holiday — no class (${holClasses} class${holClasses === 1 ? '' : 'es'})`, amount: Math.min(basic, round2(per * holClasses)) });
+    const missed = expected > 0 ? Math.max(0, expected - came - excusedN) : 0;
     if (missed > 0) deductions.unshift({ label: `Missed ${missed} of ${expected} classes`, amount: Math.min(basic, round2(per * missed)) });
+    // never more than the basic pay in total
+    const over = round2(deductions.filter((d) => /^Missed|^Holiday/.test(d.label)).reduce((n, d) => n + d.amount, 0) - basic);
+    if (over > 0) { const h = deductions.find((d) => /^Holiday/.test(d.label)); if (h) h.amount = Math.max(0, round2(h.amount - over)); }
   }
   const slip = { pay_type: x.pay_type, classes: came, rate: round2(per), basic, allowances: keepAllow, deductions };
   return { ...slip, net: slipNet(slip) };
@@ -168,6 +178,12 @@ function PaySetup({ staff, pay }) {
             <option value={0}>monthly pay ÷ class days held that month</option>
           </select>
         </label>
+        <label className="check-inline"><input type="checkbox" checked={holidayDeducts()} onChange={async (e) => {
+          setErr(''); setSaved('');
+          const on = e.target.checked;
+          try { await saveSettings({ reminder_cfg: { ...(getSettings().reminder_cfg || {}), pay_holiday_deduct: on } }); setSaved(on ? 'Saved: a holiday (no class) is deducted like a class not taught. Press “↻ Recalculate from attendance” in Payslips.' : 'Saved: holidays are paid — no deduction. Press “↻ Recalculate from attendance” in Payslips.'); }
+          catch (x) { setErr(/reminder_cfg/.test(x.message || '') ? 'Run update-32.sql in Supabase first, then try again.' : x.message || String(x)); }
+        }} /> Holidays reduce pay too (no class = no pay for that class)</label>
         <span className="small muted">{payClasses() ? `E.g. SAR 300 ÷ ${payClasses()} = ${money(300 / payClasses())} for each missed class. A month with more class days does not cost more: only up to ${payClasses()} classes are expected.` : 'E.g. 4 class days → 300 ÷ 4; 5 class days → 300 ÷ 5.'}</span>
       </div>
       {err && <p className="error">{err}</p>}{saved && <p className="success">{saved}</p>}
@@ -210,17 +226,17 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   async function attendanceOf() {
     const { data: taught, error } = await supabase.rpc('fin_classes_taught', { p_month: month });
     if (error) throw error;
-    const { held, list: heldDays } = await classDaysHeld(month);
-    return { days: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.days])), excused: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.excused || 0])), held, heldDays };
+    const { held, list: heldDays, holidays } = await classDaysHeld(month);
+    return { days: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.days])), excused: Object.fromEntries((taught || []).map((t) => [t.profile_id, t.excused || 0])), held, heldDays, holidays: holidays || 0 };
   }
   async function prepare() {
     setErr(''); setMsg(''); setBusy(true);
     try {
       const at = await attendanceOf();
-      const rows = missing.map((x) => ({ profile_id: x.profile_id, month, ...calcSlip(x, month, at.days[x.profile_id] || 0, at.excused[x.profile_id] || 0, at.held, null, !needsAttendance(person(x.profile_id))) }));
+      const rows = missing.map((x) => ({ profile_id: x.profile_id, month, ...calcSlip(x, month, at.days[x.profile_id] || 0, at.excused[x.profile_id] || 0, at.held, null, !needsAttendance(person(x.profile_id)), at.holidays) }));
       const { error } = rows.length ? await supabase.from('payslips').insert(rows) : { error: null };
       if (error) throw error;
-      setMsg(`${rows.length} payslip${rows.length === 1 ? '' : 's'} prepared for ${monthLabel(month)} — ${at.held} class day${at.held === 1 ? '' : 's'} held.`); slips.reload();
+      setMsg(`${rows.length} payslip${rows.length === 1 ? '' : 's'} prepared for ${monthLabel(month)} — ${at.held} class day${at.held === 1 ? '' : 's'} held${at.holidays ? `, ${at.holidays} holiday${at.holidays === 1 ? '' : 's'}` : ''}.`); slips.reload();
     } catch (e) { setErr(isMissing(e) ? needsSql(e) : e.message || String(e)); }
     setBusy(false);
   }
@@ -239,13 +255,13 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
       for (const sl of list.filter((x) => x.status === 'draft' && !volDrafts.includes(x))) {
         const x = pay.find((p) => p.profile_id === sl.profile_id);
         if (!x) continue;
-        const n = calcSlip(x, month, at.days[sl.profile_id] || 0, at.excused[sl.profile_id] || 0, at.held, sl, !needsAttendance(person(sl.profile_id)));
+        const n = calcSlip(x, month, at.days[sl.profile_id] || 0, at.excused[sl.profile_id] || 0, at.held, sl, !needsAttendance(person(sl.profile_id)), at.holidays);
         if (Number(n.net) === Number(sl.net) && Number(n.classes) === Number(sl.classes) && JSON.stringify(n.deductions) === JSON.stringify(sl.deductions || [])) continue;
         const { error } = await supabase.from('payslips').update(n).eq('id', sl.id);
         if (error) throw error;
         changed++;
       }
-      setMsg(`Checked with the staff attendance (${at.held} class day${at.held === 1 ? '' : 's'} held in ${monthLabel(month)}): ${changed} payslip${changed === 1 ? '' : 's'} updated.`); slips.reload();
+      setMsg(`Checked with the staff attendance (${at.held} class day${at.held === 1 ? '' : 's'} held${at.holidays ? ` and ${at.holidays} holiday${at.holidays === 1 ? '' : 's'}` : ''} in ${monthLabel(month)}): ${changed} payslip${changed === 1 ? '' : 's'} updated.`); slips.reload();
     } catch (e) { setErr(isMissing(e) ? needsSql(e) : e.message || String(e)); }
     setBusy(false);
   }

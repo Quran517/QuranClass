@@ -21,6 +21,9 @@ export function holidayOn(date) {
   return Array.isArray(h) ? h.find((x) => x && x.date === date) || null : null;
 }
 
+// Staff payments setting: does a holiday (no class) reduce fixed monthly pay? Default yes.
+export const holidayDeducts = () => getSettings()?.reminder_cfg?.pay_holiday_deduct !== false;
+
 export function isClassDay(date, days) {
   return okDays(days).includes(new Date(date + 'T00:00:00').getDay()) && !holidayOn(date);
 }

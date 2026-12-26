@@ -1,7 +1,7 @@
 // Holidays: mark a date (or a period) as "no class". Nobody is counted absent on a
-// holiday, no absence reminders are made and staff pay is not reduced.
+// holiday and no absence reminders are made. Staff pay: see Staff payments → Pay settings.
 import { useState } from 'react';
-import { formatDate, today, holidayOn } from './util.js';
+import { formatDate, today, holidayOn, holidayDeducts } from './util.js';
 import { getSettings, saveSettings, useSettings } from './settings.js';
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -26,7 +26,7 @@ export function HolidayBar({ date, admin, onHoliday }) {
       {h ? (
         <div className="holiday-bar">
           <span className="hb-icon">🏖</span>
-          <div><b>{formatDate(date)} is a holiday — {h.note}</b><div className="small">No class: nobody is counted absent, no absence reminders, and staff pay is not reduced.</div></div>
+          <div><b>{formatDate(date)} is a holiday — {h.note}</b><div className="small">No class: nobody is counted absent and no absence reminders are made. {holidayDeducts() ? 'Staff on fixed monthly pay are paid one class less for this holiday.' : 'Staff pay is not reduced for this holiday.'}</div></div>
           {admin && <button className="btn ghost small" onClick={() => remove(date)}>Not a holiday</button>}
         </div>
       ) : admin && (
