@@ -37,6 +37,11 @@ export default function Finance({ profile }) {
   const pIn = prevM ? sum(active.filter((e) => e.entry_date >= prevM && e.entry_date <= monthEnd(prevM)), 'income') : null;
   const pOut = prevM ? sum(active.filter((e) => e.entry_date >= prevM && e.entry_date <= monthEnd(prevM)), 'expense') : null;
   const balanceYear = round2(sum(active, 'income') - sum(active, 'expense'));
+  // staff salaries (paid payslips, or the Teacher payments category) are taken off the income
+  const isSalary = (e) => e.kind === 'expense' && (e.payslip_id || /teacher payment|salar|staff pay/i.test(e.fin_categories?.name || ''));
+  const salaries = (list) => round2(list.filter(isSalary).reduce((n, e) => n + Number(e.amount), 0));
+  const mSal = salaries(active.filter(inMonth)), ySal = salaries(active);
+  const yIn = sum(active, 'income'), yOut = sum(active, 'expense');
   const isClosed = (m) => (closed.data || []).some((c) => c.month === m);
 
   const perMonth = fy.months.map((m) => {
@@ -92,6 +97,19 @@ export default function Finance({ profile }) {
 
       {!entries.data ? <div className="spinner" /> : view === 'overview' ? (
         <>
+          <section className="card net-box">
+            <h3>After salaries — what is left</h3>
+            <table className="table net-table">
+              <thead><tr><th /><th className="num">{monthLabel(month)}</th><th className="num">Year {year} so far</th></tr></thead>
+              <tbody>
+                <tr><td>Total income</td><td className="num up">{money(mIn)}</td><td className="num up">{money(yIn)}</td></tr>
+                <tr><td>− Staff salaries paid</td><td className="num dn">{money(mSal)}</td><td className="num dn">{money(ySal)}</td></tr>
+                <tr><td>− Other expenses</td><td className="num dn">{money(round2(mOut - mSal))}</td><td className="num dn">{money(round2(yOut - ySal))}</td></tr>
+                <tr className="total-row"><td><b>= Left (income − salaries − expenses)</b></td><td className={`num ${mIn - mOut < 0 ? 'dn' : 'up'}`}><b>{money(round2(mIn - mOut))}</b></td><td className={`num ${balanceYear < 0 ? 'dn' : 'up'}`}><b>{money(balanceYear)}</b></td></tr>
+              </tbody>
+            </table>
+            <p className="small muted">A salary is taken off as soon as its payslip is marked <b>paid</b> (it becomes a payment voucher dated the day it was paid).</p>
+          </section>
           <div className="fin-kpis">
             <div className="fin-kpi inc"><small>Income — {monthLabel(month)}</small><b>{money(mIn)}</b>{delta(mIn, pIn, true)}</div>
             <div className="fin-kpi exp"><small>Expenses — {monthLabel(month)}</small><b>{money(mOut)}</b>{delta(mOut, pOut, false)}</div>
