@@ -24,6 +24,9 @@ export default function Finance({ profile }) {
     .gte('entry_date', fy.from).lte('entry_date', fy.to).order('entry_date', { ascending: false }).order('entry_no', { ascending: false }))
     .then((d) => ({ data: d, error: null }), (e) => ({ data: null, error: e })), [year]);
   const closed = useQuery(() => supabase.from('fin_closed').select('month'));
+  // money left from earlier years (all entries before this year) — brought forward
+  const before = useQuery(() => fetchAllRows(() => supabase.from('fin_entries').select('kind, amount').eq('status', 'active').lt('entry_date', fy.from))
+    .then((d) => ({ data: round2(d.reduce((n, e) => n + (e.kind === 'income' ? 1 : -1) * Number(e.amount), 0)), error: null }), (e) => ({ data: 0, error: e })), [year]);
   const [adding, setAdding] = useState(null);
   const [open, setOpen] = useState(null);
 
@@ -42,6 +45,9 @@ export default function Finance({ profile }) {
   const salaries = (list) => round2(list.filter(isSalary).reduce((n, e) => n + Number(e.amount), 0));
   const mSal = salaries(active.filter(inMonth)), ySal = salaries(active);
   const yIn = sum(active, 'income'), yOut = sum(active, 'expense');
+  // salaries the staff did not take and gave back as a contribution
+  const backOf = (list) => round2(list.filter((e) => e.kind === 'income' && e.method === 'Not taken (contribution)').reduce((n, e) => n + Number(e.amount), 0));
+  const mBack = backOf(active.filter(inMonth)), yBack = backOf(active);
   const isClosed = (m) => (closed.data || []).some((c) => c.month === m);
 
   const perMonth = fy.months.map((m) => {
@@ -102,10 +108,12 @@ export default function Finance({ profile }) {
             <table className="table net-table">
               <thead><tr><th /><th className="num">{monthLabel(month)}</th><th className="num">Year {year} so far</th></tr></thead>
               <tbody>
+                {Number(before.data) !== 0 && <tr><td>Brought forward from earlier years</td><td className="num muted">—</td><td className="num">{money(before.data)}</td></tr>}
                 <tr><td>Total income</td><td className="num up">{money(mIn)}</td><td className="num up">{money(yIn)}</td></tr>
+                {yBack > 0 && <tr><td className="small muted">&nbsp;&nbsp;of which salaries given back by staff (contribution)</td><td className="num small muted">{money(mBack)}</td><td className="num small muted">{money(yBack)}</td></tr>}
                 <tr><td>− Staff salaries paid</td><td className="num dn">{money(mSal)}</td><td className="num dn">{money(ySal)}</td></tr>
                 <tr><td>− Other expenses</td><td className="num dn">{money(round2(mOut - mSal))}</td><td className="num dn">{money(round2(yOut - ySal))}</td></tr>
-                <tr className="total-row"><td><b>= Left (income − salaries − expenses)</b></td><td className={`num ${mIn - mOut < 0 ? 'dn' : 'up'}`}><b>{money(round2(mIn - mOut))}</b></td><td className={`num ${balanceYear < 0 ? 'dn' : 'up'}`}><b>{money(balanceYear)}</b></td></tr>
+                <tr className="total-row"><td><b>= Left (income − salaries − expenses)</b></td><td className={`num ${mIn - mOut < 0 ? 'dn' : 'up'}`}><b>{money(round2(mIn - mOut))}</b></td><td className={`num ${balanceYear + Number(before.data || 0) < 0 ? 'dn' : 'up'}`}><b>{money(round2(balanceYear + Number(before.data || 0)))}</b></td></tr>
               </tbody>
             </table>
             <p className="small muted">A salary is taken off as soon as its payslip is marked <b>paid</b> (it becomes a payment voucher dated the day it was paid).</p>

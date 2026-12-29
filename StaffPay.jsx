@@ -8,7 +8,7 @@ import { getSettings, saveSettings, useSettings } from './settings.js';
 import Modal from './Modal.jsx';
 import { roleLabel } from './perms.js';
 import { changeEntryDate } from './Finance.jsx';
-import { money, cur, round2, monthStart, monthLabel, addMonths, fetchMethods, isMissing, NEEDS_SQL } from './finance.js';
+import { money, cur, round2, monthStart, monthLabel, addMonths, monthEnd, fetchMethods, isMissing, NEEDS_SQL } from './finance.js';
 
 // class days in a month (from Settings → class days); for the current month, only days up to today
 export function classDaysIn(month) {
@@ -78,6 +78,27 @@ function calcSlip(x, month, came, excusedN, held, old, noAtt = false, holidays =
   return { ...slip, net: slipNet(slip) };
 }
 
+// salary not taken: the staff member gives it back as a contribution to the class.
+// Recorded as paid (Teacher payments voucher) + a Contributions receipt of the same amount —
+// the two cancel out, so cash and bank do not change.
+export const GIVEN_BACK = 'Not taken (contribution)';
+export const givenBack = (s) => s?.status === 'paid' && (s.method === GIVEN_BACK || /given back as contribution/i.test(s.note || ''));
+async function giveBack(slip, who, date, note) {
+  let { data: m } = await supabase.from('fin_methods').select('id').eq('name', GIVEN_BACK).maybeSingle();
+  if (!m) await supabase.from('fin_methods').insert({ name: GIVEN_BACK, sort: 90 });
+  const { data: pv, error } = await supabase.rpc('fin_pay_slip', { p_slip: slip.id, p_date: date, p_method: GIVEN_BACK });
+  if (error) throw error;
+  let { data: cat } = await supabase.from('fin_categories').select('id').eq('kind', 'income').eq('name', 'Contributions').maybeSingle();
+  if (!cat) ({ data: cat } = await supabase.from('fin_categories').insert({ kind: 'income', name: 'Contributions', sort: 3 }).select('id').single());
+  const { data: rc, error: e2 } = await supabase.from('fin_entries').insert({
+    kind: 'income', entry_date: date, category_id: cat?.id || null, amount: Number(slip.net), method: GIVEN_BACK, party: who || null,
+    details: `Salary not taken — ${slip.slip_no || ''} ${monthLabel(slip.month)} — given as contribution${note ? ' · ' + note : ''}`,
+  }).select('entry_no').single();
+  if (e2) throw new Error(`The salary was recorded (${pv}), but the contribution receipt failed: ${e2.message}`);
+  await supabase.from('payslips').update({ note: `Given back as contribution${note ? ' — ' + note : ''}` }).eq('id', slip.id);
+  return `${pv} + ${rc.entry_no}`;
+}
+
 const TYPE = { monthly: 'Fixed monthly', per_class: 'Per class taught', volunteer: 'Volunteer (no pay)' };
 const sumList = (l) => round2((l || []).reduce((n, x) => n + Number(x.amount || 0), 0));
 export const slipNet = (s) => round2(Number(s.basic || 0) + sumList(s.allowances) - sumList(s.deductions));
@@ -106,8 +127,10 @@ export async function payslipPdf(s, person) {
     tables: [
       { heading: 'Staff member', columns: ['Name', 'Staff ID', 'Phone', 'Pay type'], rows: [[staffName(person), person?.staff_code || '', person?.phone || '', TYPE[s.pay_type] || s.pay_type]], compact: true },
       { heading: 'Pay', columns: ['Item', 'Details', `Amount (${cur()})`], rows, compact: true },
-      { heading: 'Net pay', columns: ['Basic pay', '+ Allowances', '- Deductions', 'NET PAY', 'Status', 'Paid on', 'Method'], rows: [[money(s.basic, false), money((s.allowances || []).reduce((n, a) => n + Number(a.amount || 0), 0), false), money((s.deductions || []).reduce((n, d) => n + Number(d.amount || 0), 0), false), money(s.net), s.status === 'paid' ? 'Paid' : s.status === 'draft' ? 'Not paid yet' : 'Cancelled', s.paid_on ? formatDate(s.paid_on) : '—', s.method || '—']], compact: true },
-      { heading: 'Received by the staff member', columns: ['Acknowledgement'], rows: [[`I, ${staffName(person) || '________________'}, received the net pay of ${money(s.net)} (${cur()} ${inWords(Number(s.net))} only) for ${monthLabel(s.month)} in full.`]], compact: true },
+      { heading: 'Net pay', columns: ['Basic pay', '+ Allowances', '- Deductions', 'NET PAY', 'Status', 'Paid on', 'Method'], rows: [[money(s.basic, false), money((s.allowances || []).reduce((n, a) => n + Number(a.amount || 0), 0), false), money((s.deductions || []).reduce((n, d) => n + Number(d.amount || 0), 0), false), money(s.net), givenBack(s) ? 'Given back as contribution' : s.status === 'paid' ? 'Paid' : s.status === 'draft' ? 'Not paid yet' : 'Cancelled', s.paid_on ? formatDate(s.paid_on) : '—', s.method || '—']], compact: true },
+      { heading: givenBack(s) ? 'Salary given back by the staff member' : 'Received by the staff member', columns: ['Acknowledgement'], rows: [[givenBack(s)
+        ? `I, ${staffName(person) || '________________'}, did not take my net pay of ${money(s.net)} (${cur()} ${inWords(Number(s.net))} only) for ${monthLabel(s.month)} and give it as a contribution to the class.`
+        : `I, ${staffName(person) || '________________'}, received the net pay of ${money(s.net)} (${cur()} ${inWords(Number(s.net))} only) for ${monthLabel(s.month)} in full.`]], compact: true },
     ],
     signatures: ['Received by — staff signature & date', 'Paid by — Treasurer', 'Approved — Principal / Admin'],
   });
@@ -241,6 +264,21 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
     setBusy(false);
   }
   // unpaid payslips: count the staff attendance again (e.g. after marking absences or ticking "Reduce for missed classes")
+  // every unpaid payslip of the month: the staff did not take the salary and gave it back
+  async function giveBackAll() {
+    const todo = list.filter((x) => x.status === 'draft' && Number(x.net) > 0);
+    if (!todo.length) return;
+    const names = todo.map((x) => `${staffName(person(x.profile_id))} — ${money(x.net)}`).join('\n');
+    if (!window.confirm(`Record these ${todo.length} unpaid salaries for ${monthLabel(month)} as NOT TAKEN — given back as a contribution?\n\n${names}\n\nCash and bank do not change.`)) return;
+    setErr(''); setMsg(''); setBusy(true);
+    const date = monthEnd(month) < today() ? monthEnd(month) : today();
+    let done = 0;
+    try { for (const sl of todo) { await giveBack(sl, staffName(person(sl.profile_id)), date, ''); done++; } }
+    catch (e) { setErr(e.message || String(e)); }
+    setBusy(false);
+    if (done) setMsg(`${done} salar${done === 1 ? 'y' : 'ies'} recorded as given back as a contribution (dated ${formatDate(date)}). Cash and bank are unchanged.`);
+    slips.reload();
+  }
   async function recalc() {
     setErr(''); setMsg(''); setBusy(true);
     try {
@@ -272,10 +310,10 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   }
   const total = round2(list.reduce((n, s) => n + Number(s.net), 0));
   const paid = round2(list.filter((s) => s.status === 'paid').reduce((n, s) => n + Number(s.net), 0));
-  const xrows = () => list.map((s) => ({ 'Payslip': s.slip_no, Staff: staffName(person(s.profile_id)), 'Staff ID': person(s.profile_id)?.staff_code || '', 'Pay type': TYPE[s.pay_type], Classes: s.pay_type === 'per_class' ? s.classes : '', Basic: Number(s.basic), Allowances: sumList(s.allowances), Deductions: sumList(s.deductions), 'Deduction details': (s.deductions || []).map((d) => d.label).join('; '), Net: Number(s.net), Status: s.status === 'paid' ? 'Paid' : 'Not paid', 'Paid on': s.paid_on ? formatDate(s.paid_on) : '', Method: s.method || '', 'Received — signature & date': '' }));
+  const xrows = () => list.map((s) => ({ 'Payslip': s.slip_no, Staff: staffName(person(s.profile_id)), 'Staff ID': person(s.profile_id)?.staff_code || '', 'Pay type': TYPE[s.pay_type], Classes: s.pay_type === 'per_class' ? s.classes : '', Basic: Number(s.basic), Allowances: sumList(s.allowances), Deductions: sumList(s.deductions), 'Deduction details': (s.deductions || []).map((d) => d.label).join('; '), Net: Number(s.net), Status: givenBack(s) ? 'Given back as contribution' : s.status === 'paid' ? 'Paid' : 'Not paid', 'Paid on': s.paid_on ? formatDate(s.paid_on) : '', Method: s.method || '', 'Received — signature & date': '' }));
   // the payroll sheet: every staff member signs that they received their net pay
   const sheetPdf = () => {
-    const rows = list.map((s, i) => [String(i + 1), s.slip_no, staffName(person(s.profile_id)), person(s.profile_id)?.staff_code || '', money(s.basic, false), money(sumList(s.allowances), false), money(sumList(s.deductions), false) + ((s.deductions || []).find((d) => /^Missed/.test(d.label)) ? `\n${(s.deductions || []).find((d) => /^Missed/.test(d.label)).label}` : ''), money(s.net, false), s.status === 'paid' ? `Paid ${s.paid_on ? formatDate(s.paid_on) : ''}` : 'Not paid', '', '']);
+    const rows = list.map((s, i) => [String(i + 1), s.slip_no, staffName(person(s.profile_id)), person(s.profile_id)?.staff_code || '', money(s.basic, false), money(sumList(s.allowances), false), money(sumList(s.deductions), false) + ((s.deductions || []).find((d) => /^Missed/.test(d.label)) ? `\n${(s.deductions || []).find((d) => /^Missed/.test(d.label)).label}` : ''), money(s.net, false), givenBack(s) ? `Given back as contribution ${s.paid_on ? formatDate(s.paid_on) : ''}` : s.status === 'paid' ? `Paid ${s.paid_on ? formatDate(s.paid_on) : ''}` : 'Not paid', '', '']);
     rows.push(['', '', 'TOTAL', '', money(list.reduce((n, s) => n + Number(s.basic), 0), false), money(list.reduce((n, s) => n + sumList(s.allowances), 0), false), money(list.reduce((n, s) => n + sumList(s.deductions), 0), false), money(total, false), '', '', '']);
     return downloadPdf(`staff-payments-${month.slice(0, 7)}.pdf`, {
       title: `Staff payments — ${monthLabel(month)}`, orientation: 'landscape',
@@ -292,6 +330,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
         <div className="filters">
           <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>
           <button className="btn" disabled={busy || !missing.length} onClick={prepare}>{busy ? 'Preparing…' : missing.length ? `Prepare ${missing.length} payslip${missing.length === 1 ? '' : 's'}` : 'All payslips prepared'}</button>
+          {list.some((x) => x.status === 'draft') && <button className="btn ghost" disabled={busy} onClick={giveBackAll} title="Staff who did not take their salary">All not paid → given back as contribution</button>}
           <button className="btn ghost" disabled={busy || !list.some((x) => x.status === 'draft')} onClick={recalc} title="Count the staff attendance again for the unpaid payslips">↻ Recalculate from attendance</button>
           <button className="btn ghost small" disabled={!list.length} onClick={() => downloadExcel(`staff-payments-${month.slice(0, 7)}.xlsx`, [{ name: 'Payslips', rows: xrows() }], { title: `Staff payments — ${monthLabel(month)}`, subtitle: `Total ${money(total)} · Paid ${money(paid)}` })}>Excel</button>
           <button className="btn ghost small" disabled={!list.length} onClick={sheetPdf}>PDF — payroll sheet with signatures</button>
@@ -314,7 +353,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
                       {s.pay_type === 'monthly' && <div className={(s.deductions || []).some((d) => /^Missed/.test(d.label)) ? 'small dn' : 'small muted'}>{(s.deductions || []).find((d) => /^Missed/.test(d.label))?.label || (!needsAttendance(person(s.profile_id)) ? 'no staff attendance needed' : pay.find((p) => p.profile_id === s.profile_id)?.absence_deduct ? `attended all · ${s.classes} classes` : 'absences not deducted')}</div>}</td>
                     <td className="num">{money(s.basic, false)}</td><td className="num up">{money(sumList(s.allowances), false)}</td><td className="num dn">{money(sumList(s.deductions), false)}</td>
                     <td className="num"><b>{money(s.net, false)}</b></td>
-                    <td>{s.status === 'paid' ? <span className="fpill ok">Paid {formatDate(s.paid_on)}</span> : <span className="fpill part">Not paid</span>}</td>
+                    <td>{givenBack(s) ? <span className="fpill t1" title={s.note || ''}>Given back as contribution {formatDate(s.paid_on)}</span> : s.status === 'paid' ? <span className="fpill ok">Paid {formatDate(s.paid_on)}</span> : <span className="fpill part">Not paid</span>}</td>
                     <td className="acts">
                       {s.status === 'draft' && <><button className="btn small" onClick={() => setPaying(s)}>Pay {money(s.net, false)}</button>{' '}<button className="btn ghost small" onClick={() => setEdit({ ...s })}>Edit</button>{' '}</>}
                       <button className="btn ghost small" onClick={() => payslipPdf(s, person(s.profile_id))}>⬇ Payslip</button>{' '}
@@ -349,7 +388,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
           </div>
         </Modal>
       )}
-      {paying && <PaySlip slip={paying} who={staffName(person(paying.profile_id))} methods={methods} onClose={() => setPaying(null)} onSaved={(no) => { setPaying(null); setMsg(`Paid — added to expenses as ${no}.`); slips.reload(); }} />}
+      {paying && <PaySlip slip={paying} who={staffName(person(paying.profile_id))} methods={methods} onClose={() => setPaying(null)} onSaved={(no, back) => { setPaying(null); setMsg(back ? `Recorded as given back as a contribution (${no}). Cash and bank are unchanged.` : `Paid — added to expenses as ${no}.`); slips.reload(); }} />}
     </>
   );
 }
@@ -399,25 +438,40 @@ function SlipEdit({ slip, who, onClose, onSaved }) {
 }
 
 function PaySlip({ slip, who, methods, onClose, onSaved }) {
+  const [how, setHow] = useState('paid'); // paid | back
+  const [note, setNote] = useState('');
   const [date, setDate] = useState(today());
   const [method, setMethod] = useState(methods.find((m) => m.name === 'Bank transfer' && m.active)?.name || methods.find((m) => m.active)?.name || 'Cash');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function go() {
     setErr(''); setBusy(true);
+    if (how === 'back') {
+      try { const nos = await giveBack(slip, who, date, note.trim()); setBusy(false); onSaved(nos, true); }
+      catch (e) { setBusy(false); setErr(e.message || String(e)); }
+      return;
+    }
     const { data, error } = await supabase.rpc('fin_pay_slip', { p_slip: slip.id, p_date: date, p_method: method });
     setBusy(false); if (error) setErr(error.message); else onSaved(data);
   }
   return (
     <Modal title={`Pay ${who} — ${monthLabel(slip.month)}`} onClose={onClose}>
       <p>Net pay: <b>{money(slip.net)}</b> ({slip.slip_no})</p>
-      <div className="form-grid">
-        <label>Paid on<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
-        <label>Method<select value={method} onChange={(e) => setMethod(e.target.value)}>{methods.filter((m) => m.active).map((m) => <option key={m.id}>{m.name}</option>)}</select></label>
+      <div className="pay-how">
+        <label className={`pay-opt ${how === 'paid' ? 'on' : ''}`}><input type="radio" checked={how === 'paid'} onChange={() => setHow('paid')} /><span><b>Paid to the staff member</b><small>Cash / bank transfer — money goes out</small></span></label>
+        <label className={`pay-opt ${how === 'back' ? 'on' : ''}`}><input type="radio" checked={how === 'back'} onChange={() => setHow('back')} /><span><b>Not taken — given back as a contribution</b><small>The salary stays in the class funds for other expenses. No money moves.</small></span></label>
       </div>
-      <p className="small muted">This adds an expense "Teacher payments" with a payment voucher number. If it was a mistake, cancel that expense — the payslip goes back to "Not paid".</p>
+      <div className="form-grid">
+        <label>{how === 'back' ? 'Date' : 'Paid on'}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+        {how === 'paid'
+          ? <label>Method<select value={method} onChange={(e) => setMethod(e.target.value)}>{methods.filter((m) => m.active && m.name !== GIVEN_BACK).map((m) => <option key={m.id}>{m.name}</option>)}</select></label>
+          : <label>Note (optional)<input value={note} placeholder="e.g. for class expenses" onChange={(e) => setNote(e.target.value)} /></label>}
+      </div>
+      <p className="small muted">{how === 'paid'
+        ? 'This adds an expense "Teacher payments" with a payment voucher number. If it was a mistake, cancel that expense — the payslip goes back to "Not paid".'
+        : 'This records the salary as paid (Teacher payments) and the same amount as a Contribution from this staff member. The two cancel out: cash and bank stay the same.'}</p>
       {err && <p className="error">{err}</p>}
-      <div className="actions"><button className="btn" disabled={busy} onClick={go}>{busy ? 'Paying…' : `Mark as paid — ${money(slip.net)}`}</button><button className="btn ghost" onClick={onClose}>Cancel</button></div>
+      <div className="actions"><button className="btn" disabled={busy} onClick={go}>{busy ? 'Saving…' : how === 'back' ? `Given back as contribution — ${money(slip.net)}` : `Mark as paid — ${money(slip.net)}`}</button><button className="btn ghost" onClick={onClose}>Cancel</button></div>
     </Modal>
   );
 }
