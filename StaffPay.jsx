@@ -265,6 +265,30 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
   }
   // unpaid payslips: count the staff attendance again (e.g. after marking absences or ticking "Reduce for missed classes")
   // every unpaid payslip of the month: the staff did not take the salary and gave it back
+  // undo a payment: cancels its payment voucher (and the contribution receipt if the salary was given back);
+  // the payslip goes back to "Not paid" so the amount can be edited and paid again
+  async function undoPay(sl) {
+    const reason = window.prompt(`Undo the payment of ${sl.slip_no} — ${staffName(person(sl.profile_id))} (${money(sl.net)})?\n\nThe payment voucher is cancelled (kept in the records) and the payslip goes back to "Not paid", so you can edit it and pay again.\n\nReason:`, 'Wrong amount — to be corrected');
+    if (reason === null) return;
+    if (!reason.trim()) return setErr('Please give a reason to undo the payment.');
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      if (sl.entry_id) {
+        const { error } = await supabase.rpc('fin_cancel', { p_entry: sl.entry_id, p_reason: `Payment undone: ${reason.trim()}` });
+        if (error) throw error;
+      }
+      if (givenBack(sl)) {
+        const { data: rcs } = await supabase.from('fin_entries').select('id').eq('kind', 'income').eq('status', 'active').eq('method', GIVEN_BACK).ilike('details', `%${sl.slip_no}%`);
+        for (const r of rcs || []) {
+          const { error } = await supabase.rpc('fin_cancel', { p_entry: r.id, p_reason: `Payment undone: ${reason.trim()}` });
+          if (error) throw error;
+        }
+      }
+      await supabase.from('payslips').update({ status: 'draft', entry_id: null, paid_on: null, method: null, note: null }).eq('id', sl.id);
+      setMsg(`${sl.slip_no}: payment undone — now "Not paid". Press Edit to change the amount, then Pay again.`);
+    } catch (e) { setErr(/closed/i.test(e.message || '') ? 'That month is closed in Finance. Ask the admin to reopen it (Income & expenses → Month closing), then undo again.' : e.message || String(e)); }
+    setBusy(false); slips.reload();
+  }
   async function giveBackAll() {
     const todo = list.filter((x) => x.status === 'draft' && Number(x.net) > 0);
     if (!todo.length) return;
@@ -360,6 +384,7 @@ function Slips({ month, setMonth, staff, pay, slips, methods }) {
                       {wa(s) && <a className="btn whatsapp small" target="_blank" rel="noreferrer" href={wa(s)}>WhatsApp</a>}{' '}
                       {s.status === 'draft' && <button className="link small" onClick={() => cancel(s)}>cancel</button>}
                       {s.status === 'paid' && <button className="link small" onClick={() => setRedate({ s, d: s.paid_on })}>📅 change date</button>}
+                      {s.status === 'paid' && <button className="link small" onClick={() => undoPay(s)}>↩ undo payment</button>}
                     </td>
                   </tr>
                 ))}
