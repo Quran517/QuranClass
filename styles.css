@@ -1120,3 +1120,8 @@ label.pay-opt { display: flex; flex-direction: row; gap: 10px; align-items: flex
 label.pay-opt.on { border-color: #1d6b3a; background: #f1f9f3; }
 label.pay-opt input { margin-top: 3px; flex: none; }
 label.pay-opt b { display: block; } label.pay-opt small { color: var(--muted); }
+/* pay window: keep the two choices as a neat row (radio + text) */
+.pay-how label.pay-opt { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; }
+.pay-how label.pay-opt input[type=radio] { width: 18px; height: 18px; min-width: 18px; padding: 0; margin: 2px 0 0; border: 0; flex: 0 0 18px; box-shadow: none; accent-color: #1d6b3a; }
+.pay-how label.pay-opt > span { flex: 1 1 auto; display: grid; gap: 2px; text-align: left; }
+.pay-how label.pay-opt small { font-size: .8rem; font-weight: 400; line-height: 1.35; }
