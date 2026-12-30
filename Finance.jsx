@@ -182,7 +182,7 @@ export function EntryTable({ title, rows, onOpen, actions }) {
       {!rows.length ? <p className="muted small">No entries.</p> : (
         <div className="table-wrap">
           <table className="table fin-table">
-            <thead><tr><th>Date</th><th>No.</th><th>Type</th><th>Category</th><th>Details</th><th>Paid by / to</th><th>Method</th><th className="num">Amount ({cur()})</th></tr></thead>
+            <thead><tr><th>Date</th><th>No.</th><th>Type</th><th>Category</th><th>Details</th><th>Paid by / to</th><th>Method</th><th className="num">Amount ({cur()})</th><th /></tr></thead>
             <tbody>
               {rows.map((e) => (
                 <tr key={e.id} className={`clickable ${e.status === 'cancelled' ? 'cancelled' : ''}`} onClick={() => onOpen(e)}>
@@ -194,6 +194,7 @@ export function EntryTable({ title, rows, onOpen, actions }) {
                   <td>{e.party}</td>
                   <td>{e.method}</td>
                   <td className={`num ${e.kind === 'income' ? 'up' : 'dn'}`}>{e.kind === 'income' ? '+' : '−'}{money(e.amount, false)}</td>
+                  <td className="nowrap">{e.status === 'active' && <button className="btn ghost small" onClick={(x) => { x.stopPropagation(); onOpen({ ...e, _reverse: true }); }}>↩ Reverse</button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -372,12 +373,13 @@ export function EntryDetail({ entry: e, isClosed, onClose, onChanged }) {
           {dateMsg && <p className="success">{dateMsg}</p>}
         </div>
       )}
+      {e.status === 'active' && locked && <p className="notice-inline small">🔒 This month is closed, so this entry can't be reversed or changed. The admin can reopen the month under <b>Income &amp; expenses → Month closing</b>.</p>}
       {e.status === 'active' && !locked && (
-        <div className="cancel-box">
-          <h3>Cancel this entry</h3>
-          <p className="small muted">Use this for a mistake. The entry stays in the history, marked cancelled, and no longer counts in totals.</p>
+        <div className="cancel-box" ref={(el) => { if (el && e._reverse) el.scrollIntoView({ block: 'center' }); }}>
+          <h3>Reverse (cancel) this entry</h3>
+          <p className="small muted">Use this for a mistake. The entry stays in the history, marked cancelled, and no longer counts in totals.{e.payslip_id ? ' The payslip goes back to "Not paid", so you can edit it and pay again.' : ''}</p>
           <input placeholder="Reason (required) — e.g. entered twice" value={reason} onChange={(x) => setReason(x.target.value)} />
-          <button className="btn danger ghost" disabled={busy} onClick={cancel}>{busy ? 'Cancelling…' : 'Cancel entry'}</button>
+          <button className="btn danger ghost" disabled={busy} onClick={cancel}>{busy ? 'Reversing…' : `Reverse ${e.entry_no}`}</button>
         </div>
       )}
       {err && <p className="error">{err}</p>}
