@@ -94,6 +94,35 @@ export async function receiptPdf({ entries, studentNames, family, balanceAfter, 
   });
 }
 
+// 1250.5 → "one thousand two hundred fifty and 50/100"
+export function amountInWords(n) {
+  const ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+  const w = (x) => (x < 20 ? ones[x] : x < 100 ? tens[Math.floor(x / 10)] + (x % 10 ? '-' + ones[x % 10] : '') : x < 1000 ? ones[Math.floor(x / 100)] + ' hundred' + (x % 100 ? ' ' + w(x % 100) : '') : x < 1e6 ? w(Math.floor(x / 1000)) + ' thousand' + (x % 1000 ? ' ' + w(x % 1000) : '') : String(x));
+  const whole = Math.floor(Math.abs(n)); const cents = Math.round((Math.abs(n) - whole) * 100);
+  return w(whole) + (cents ? ` and ${cents}/100` : '');
+}
+
+// Printable document for ONE entry: a Receipt (income) or a Payment voucher (expense), with signatures.
+export async function entryPdf(e, print = false) {
+  const st = getSettings();
+  const inc = e.kind === 'income';
+  const amt = Number(e.amount);
+  await downloadPdf(`${inc ? 'receipt' : 'payment-voucher'}-${e.entry_no}.pdf`, {
+    title: `${inc ? 'Receipt' : 'Payment voucher'} ${e.entry_no}${e.status === 'cancelled' ? ' — CANCELLED' : ''}`,
+    subtitle: `${formatDate(e.entry_date)}   ·   ${st.school_name}`,
+    orientation: 'portrait',
+    print,
+    tables: [
+      { heading: inc ? 'Received from' : 'Paid to', columns: ['Name', 'Category', 'Method', 'Reference'], rows: [[e.party || (e.students ? `${e.students.full_name} (${e.students.student_code})` : '—'), e.fin_categories?.name || '—', e.method || '—', e.reference || '—']], compact: true },
+      { heading: 'Details', columns: ['Details', `Amount (${cur()})`], rows: [[e.details || '—', money(amt, false)]], compact: true },
+      { heading: 'Amount in words', columns: [inc ? 'The sum received' : 'The sum paid'], rows: [[`${cur()} ${amountInWords(amt)} only (${money(amt)})`]], compact: true },
+      ...(e.status === 'cancelled' ? [{ heading: 'Cancelled', columns: ['Reason'], rows: [[e.cancel_reason || '—']], compact: true }] : []),
+    ],
+    signatures: inc ? ['Paid by (giver)', 'Received by — Treasurer', 'Approved — Principal / Admin'] : ['Received by (payee)', 'Paid by — Treasurer', 'Approved — Principal / Admin'],
+  });
+}
+
 export function receiptText({ entries, family, studentNames, balanceAfter }) {
   const st = getSettings();
   const list = Array.isArray(entries) ? entries : [entries];

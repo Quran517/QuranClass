@@ -1,4 +1,4 @@
-import { needsSql } from './finance.js';
+import { needsSql, entryPdf } from './finance.js';
 import { useMemo, useState } from 'react';
 import { supabase } from './supabase.js';
 import { useQuery, fetchAllRows } from './data.js';
@@ -194,7 +194,7 @@ export function EntryTable({ title, rows, onOpen, actions }) {
                   <td>{e.party}</td>
                   <td>{e.method}</td>
                   <td className={`num ${e.kind === 'income' ? 'up' : 'dn'}`}>{e.kind === 'income' ? '+' : '−'}{money(e.amount, false)}</td>
-                  <td className="nowrap">{e.status === 'active' && <button className="btn ghost small" onClick={(x) => { x.stopPropagation(); onOpen({ ...e, _reverse: true }); }}>↩ Reverse</button>}</td>
+                  <td className="nowrap"><button className="btn ghost small" title={e.kind === 'income' ? 'Print receipt' : 'Print payment voucher'} onClick={(x) => { x.stopPropagation(); entryPdf(e, true); }}>🖨</button>{' '}{e.status === 'active' && <button className="btn ghost small" onClick={(x) => { x.stopPropagation(); onOpen({ ...e, _reverse: true }); }}>↩ Reverse</button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -353,6 +353,10 @@ export function EntryDetail({ entry: e, isClosed, onClose, onChanged }) {
         <dt>Details</dt><dd>{e.details || '—'}</dd>
         <dt>Status</dt><dd>{e.status === 'cancelled' ? <span className="fpill no">Cancelled — {e.cancel_reason}</span> : <span className="fpill ok">Active</span>}{locked && ' 🔒 month closed'}</dd>
       </dl>
+      <div className="actions">
+        <button className="btn small" onClick={() => entryPdf(e, true)}>🖨 Print {e.kind === 'income' ? 'receipt' : 'payment voucher'}</button>
+        <button className="btn ghost small" onClick={() => entryPdf(e)}>⬇ PDF</button>
+      </div>
       <h3>Attachments</h3>
       {(files.data || []).length === 0 && <p className="small muted">No attachments.</p>}
       {(files.data || []).map((x) => <div key={x.id}><button className="link" onClick={() => openFile(x.id)}>📎 {x.name}</button> <span className="small muted">{Math.round((x.size || 0) / 1024)} KB</span></div>)}
